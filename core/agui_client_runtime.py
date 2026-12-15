@@ -194,7 +194,11 @@ def _publish(conversation_id: str, event_type: str, data: dict) -> None:
 
 
 def _source(agent: str) -> dict:
-    return {"type": "external_agui_agent", "name": agent,
+    # An external AG-UI agent speaks as an agent: the chat renders it in its
+    # named agent block, and other agents receive it prefixed "[Agent X]:"
+    # (an unknown source type was shown unnamed and read by every other
+    # agent as its own reply). The runtime tag keeps the provenance.
+    return {"type": "agent", "name": agent, "runtime": "external_agui",
             "runtime_kind": "external_agui"}
 
 

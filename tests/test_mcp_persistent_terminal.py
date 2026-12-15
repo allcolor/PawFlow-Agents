@@ -442,6 +442,37 @@ def test_external_terminal_completion_delivers_private_delegate_result(
     assert args[0:3] == ("conv-1", "Caller", "alice")
     assert "external result" in args[3]
     assert args[5:7] == ("task-1", "External")
+    # Without a named reply row the done event names none.
+    assert "final_msg_id" not in done[2]
+
+
+def test_external_terminal_done_names_the_reply_row_already_shown(monkeypatch):
+    """The chat matches done to the persisted reply instead of adding a copy."""
+    class Store:
+        def find_message(self, *_args, **_kwargs):
+            return {"role": "user", "msg_id": "request-9",
+                    "source": {"type": "user", "target_agent": "External"}}
+
+    bus = MagicMock()
+    monkeypatch.setattr(
+        "core.conversation_store.ConversationStore.instance", lambda: Store())
+    monkeypatch.setattr(
+        "core.conversation_event_bus.ConversationEventBus.instance",
+        lambda: bus)
+    reply_source = {"type": "agent", "name": "External",
+                    "runtime": "external_mcp", "server_id": "srv-1"}
+
+    assert complete_published_terminal_turn({
+        "conversation_id": "conv-1", "owner_user_id": "alice",
+        "agent_name": "External",
+    }, "request-9", "the answer", final_msg_id="reply-9",
+        reply_source=reply_source) is True
+
+    done = bus.publish_event.call_args.args[2]
+    assert done["turn_id"] == "request-9"
+    assert done["msg_id"] == done["final_msg_id"] == "reply-9"
+    assert done["all_msg_ids"] == ["reply-9"]
+    assert done["source"] == reply_source
 
 
 def test_external_terminal_completion_returns_to_published_mcp_caller(

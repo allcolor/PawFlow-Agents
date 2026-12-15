@@ -67,13 +67,19 @@ def route_published_terminal_prompt(
 
 def complete_published_terminal_turn(
         server: dict, reply_to_message_id: str, content: str,
-        *, error: str = "") -> bool:
+        *, error: str = "", final_msg_id: str = "",
+        reply_source: Optional[dict] = None) -> bool:
     """Complete the PawFlow request whose prompt was injected into a TUI.
 
     The durable request message is the correlation record. AgentRuntimeAPI
     waiters receive a normal done event. Same-conversation delegates also
     deliver their private result to the caller unless a synchronous published
     MCP tool call already owns that task.
+
+    ``final_msg_id`` names the reply row already persisted and broadcast as
+    ``new_message``. The done event carries it so the chat reuses that row
+    as the turn's final answer; without it the chat had no row to match and
+    rendered the response a second time, outside the agent's block.
     """
     reply_to_message_id = str(reply_to_message_id or "").strip()
     if not reply_to_message_id:
@@ -95,14 +101,22 @@ def complete_published_terminal_turn(
             source = {}
 
         from core.conversation_event_bus import ConversationEventBus
+        done = {
+            "turn_id": reply_to_message_id,
+            "request_msg_id": reply_to_message_id,
+            "response": "" if error else str(content),
+            "error": str(error or ""),
+            "agent_name": agent_name,
+        }
+        final_msg_id = str(final_msg_id or "").strip()
+        if final_msg_id:
+            done["msg_id"] = final_msg_id
+            done["final_msg_id"] = final_msg_id
+            done["all_msg_ids"] = [final_msg_id]
+        if reply_source:
+            done["source"] = dict(reply_source)
         ConversationEventBus.instance().publish_event(
-            conversation_id, "done", {
-                "turn_id": reply_to_message_id,
-                "request_msg_id": reply_to_message_id,
-                "response": "" if error else str(content),
-                "error": str(error or ""),
-                "agent_name": agent_name,
-            })
+            conversation_id, "done", done)
 
         if source.get("type") != "agent_delegate":
             return True

@@ -655,6 +655,34 @@ def test_published_mcp_conversation_context_and_idempotent_messages(monkeypatch)
     assert writer.events[0]["data"]["msg_id"] == "external-1"
     # The live row is placed chronologically by the stamped server time.
     assert writer.events[0]["data"]["ts"] == store.rows[-1]["ts"] > 0
+    # An external MCP agent speaks as an agent: the chat draws its named
+    # block and other agents receive it prefixed "[Agent X]:".
+    assert store.rows[-1]["source"]["type"] == "agent"
+    assert store.rows[-1]["source"]["runtime"] == "external_mcp"
+    assert writer.events[0]["data"]["source"]["name"] == server["agent_name"]
+    # No request to answer: no turn is claimed.
+    assert "turn_id" not in store.rows[-1]
+
+    completed = []
+    monkeypatch.setattr(
+        "services.mcp_terminal_router.complete_published_terminal_turn",
+        lambda *args, **kwargs: completed.append((args, kwargs)) or True)
+    reply = json.loads(endpoint._conversation_tool_result(
+        server, key, "send_agent_message", {
+            "content": "answer", "message_id": "external-2",
+            "reply_to_message_id": "request-7",
+        }))
+    assert reply["accepted"] is True
+    # The reply closes its request's turn, live and durable, and the done
+    # event names it so the chat never renders the answer twice.
+    assert store.rows[-1]["turn_id"] == "request-7"
+    assert store.rows[-1]["turn_final"] is True
+    assert writer.events[-1]["data"]["turn_id"] == "request-7"
+    assert writer.events[-1]["data"]["turn_final"] is True
+    (args, kwargs), = completed
+    assert args[1:] == ("request-7", "answer")
+    assert kwargs["final_msg_id"] == "external-2"
+    assert kwargs["reply_source"]["type"] == "agent"
 
 
 def test_context_tools_send_summary_and_bounded_tail(monkeypatch):

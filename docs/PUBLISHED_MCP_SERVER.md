@@ -357,6 +357,17 @@ reconnected it.
 
 A message posted with `send_agent_message` is broadcast to the chat UI with
 its stamped `ts`, which the UI needs to place the live row chronologically.
+It is stored with `source = {"type": "agent", "name": <agent>, "runtime":
+"external_mcp", "server_id": ...}`: the external agent speaks as an agent, so
+the chat renders it in its named agent block with its metadata, and the other
+agents receive it prefixed `[Agent X]:` like any member's reply (the earlier
+`external_mcp_agent` type was unknown to both, so the reply floated at the
+bottom of the chat and other agents read it as their own message). With
+`reply_to_message_id`, the row and its `new_message` event carry
+`turn_id = reply_to_message_id` and `turn_final: true`, and the `done` event
+that completes the request names the row (`msg_id`, `final_msg_id`,
+`all_msg_ids`, `source`); the chat reuses that row as the turn's answer
+instead of rendering the response a second time.
 
 Common environment variables:
 

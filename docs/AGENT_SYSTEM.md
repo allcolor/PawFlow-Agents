@@ -391,7 +391,10 @@ PawFlow keeps the shared transcript as the source of truth, posts an AG-UI
 the same events as a local agent. Text streaming, remote tool-call display, the
 final durable assistant message, completion correlation, WebChat, and OpenSpace
 therefore share one pipeline. Runs are serialized per conversation member and
-never fall back to a local LLM.
+never fall back to a local LLM. Its rows carry `source = {"type": "agent",
+"name": <member>, "runtime": "external_agui"}`: the chat renders them in the
+member's named block, and other agents receive them prefixed `[Agent X]:` like
+any member's reply (published MCP agents use `runtime: "external_mcp"`).
 
 The preferred configuration references a scoped `aguiConnection` service from
 the instance's `agui_service`. A connection binds its endpoint to its

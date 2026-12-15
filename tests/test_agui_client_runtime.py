@@ -612,3 +612,17 @@ def test_execute_tool_honours_read_only_mode_and_approval_gate():
         check.return_value = "approved"
         assert _execute_tool(job, registry, call) == "ran"
     assert check.call_args.kwargs["agent_name"] == "Remote"
+
+
+def test_external_agui_reply_speaks_as_a_named_agent():
+    """The chat draws its agent block and other agents get it prefixed."""
+    from core.agui_client_runtime import _source
+    from core._conversation_store_ctxio import _CsCtxIoMixin
+
+    source = _source("Remote")
+    assert source["type"] == "agent" and source["name"] == "Remote"
+    assert source["runtime"] == "external_agui"
+    seen_by_other = _CsCtxIoMixin._transform_for_other_agent(
+        {"role": "assistant", "content": "hi", "source": source}, "Local")
+    assert seen_by_other["role"] == "user"
+    assert seen_by_other["content"].startswith("[Agent Remote")

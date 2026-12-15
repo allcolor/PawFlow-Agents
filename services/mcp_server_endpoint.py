@@ -746,48 +746,68 @@ def _conversation_tool_result(server: Dict[str, Any], key: Dict[str, Any],
     from core.llm_client import stamp_message
 
     role = "user" if name == "send_user_message" else "assistant"
-    source = {
-        "type": "mcp_client" if role == "user" else "external_mcp_agent",
-        "name": (
-            key.get("label") or key.get("prefix") or "MCP client"
-            if role == "user" else server["agent_name"]),
-        "server_id": server["server_id"],
-    }
+    reply_to_message_id = str(
+        arguments.get("reply_to_message_id") or "").strip()
+    if role == "user":
+        source = {
+            "type": "mcp_client",
+            "name": key.get("label") or key.get("prefix") or "MCP client",
+            "server_id": server["server_id"],
+        }
+    else:
+        # An external MCP agent speaks as an agent: the chat renders it in
+        # its agent block with its name, and other agents receive it
+        # prefixed "[Agent X]:" exactly like any member's reply. The
+        # runtime tag keeps the provenance.
+        source = {
+            "type": "agent",
+            "name": server["agent_name"],
+            "runtime": "external_mcp",
+            "server_id": server["server_id"],
+        }
     if role == "user":
         source["target_agent"] = server["agent_name"]
-    message = stamp_message({
+    row = {
         "role": role,
         "content": content,
         "msg_id": message_id,
         "source": source,
-    }, server["conversation_id"])
+    }
+    if role == "assistant" and reply_to_message_id:
+        # The reply ends the turn its request opened: the chat attaches it to
+        # that turn and the following `done` names it as the final row.
+        row["turn_id"] = reply_to_message_id
+        row["turn_final"] = True
+    message = stamp_message(row, server["conversation_id"])
     inserted = ConversationStore.instance().append_message_if_absent(
         server["conversation_id"], message,
         agent_name=server["agent_name"],
         user_id=server["owner_user_id"])
     if inserted:
+        event = {
+            "role": role,
+            "content": content,
+            "msg_id": message_id,
+            # The chat UI places a live row chronologically only by
+            # a server timestamp; without it the row stayed at the
+            # bottom under every later message.
+            "ts": message["ts"],
+            "agent_name": server["agent_name"],
+            "source": source,
+        }
+        if row.get("turn_id"):
+            event["turn_id"] = row["turn_id"]
+            event["turn_final"] = True
         ConversationWriter.for_conversation(
             server["conversation_id"]).enqueue_sse_events([{
-                "type": "new_message",
-                "data": {
-                    "role": role,
-                    "content": content,
-                    "msg_id": message_id,
-                    # The chat UI places a live row chronologically only by
-                    # a server timestamp; without it the row stayed at the
-                    # bottom under every later message.
-                    "ts": message["ts"],
-                    "agent_name": server["agent_name"],
-                    "source": source,
-                },
+                "type": "new_message", "data": event,
             }], wait=True)
-    reply_to_message_id = str(
-        arguments.get("reply_to_message_id") or "").strip()
     if inserted and role == "assistant" and reply_to_message_id:
         from services.mcp_terminal_router import (
             complete_published_terminal_turn)
         complete_published_terminal_turn(
-            server, reply_to_message_id, content)
+            server, reply_to_message_id, content,
+            final_msg_id=message_id, reply_source=source)
     rows = _agent_context_page(server)["messages"]
     return json.dumps({
         "accepted": bool(inserted),

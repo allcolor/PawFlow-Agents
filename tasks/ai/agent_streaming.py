@@ -275,8 +275,10 @@ class AgentStreamingMixin(AgentSyncMixin, AgentSideChannelsMixin, _AgentStreamin
             # the durable terminal instead of waiting for a past done event.
             final = {}
             try:
-                rows = ConversationStore.instance().load(
-                    conversation_id, user_id=_uid) or []
+                # A retried turn's terminal is recent: bounded tail only.
+                rows = (ConversationStore.instance().load_page(
+                    conversation_id, limit=500, user_id=_uid) or {}
+                ).get("messages") or []
                 for row in reversed(rows):
                     if (str(row.get("turn_id") or "")
                             == _programmatic_turn_id
@@ -741,8 +743,11 @@ class AgentStreamingMixin(AgentSyncMixin, AgentSideChannelsMixin, _AgentStreamin
                             # event that already passed.
                             _final = {}
                             try:
-                                _rows = ConversationStore.instance().load(
-                                    conversation_id, user_id=_uid) or []
+                                # Bounded tail: the terminal is recent.
+                                _rows = (ConversationStore.instance().load_page(
+                                    conversation_id, limit=500,
+                                    user_id=_uid) or {}
+                                ).get("messages") or []
                                 for _row in reversed(_rows):
                                     if str(_row.get("turn_id") or "") \
                                             == _programmatic_turn_id \

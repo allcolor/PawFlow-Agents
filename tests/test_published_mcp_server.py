@@ -594,7 +594,7 @@ def test_published_mcp_conversation_context_and_idempotent_messages(monkeypatch)
         def load_agent_context(self, _cid, _agent):
             raise AssertionError("the unbounded agent context must not be read")
 
-        def load_transcript_for_agent(self, _cid, _agent):
+        def load_transcript_tail_for_agent(self, _cid, _agent, **_kwargs):
             raise AssertionError("the full transcript must not be read")
 
         def append_message_if_absent(self, _cid, message, **_kwargs):

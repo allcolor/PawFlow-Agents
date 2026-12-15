@@ -26,6 +26,12 @@ _CLI_CONTEXT_PROVIDERS = (
     "agy_mcp",
 )
 _USAGE_CACHE_LOCK = threading.RLock()
+# Newest transcript rows read for an agent that has no stored context yet.
+# A conversation transcript is NEVER read whole: the 2026-12-15 OOM came from
+# this fallback materializing a 13 GB transcript for a gauge. Real agents
+# always have a stored context after their first turn; this bound only
+# covers a brand-new member.
+_NO_CONTEXT_TAIL_ROWS = 1000
 _USAGE_CACHE: Dict[Tuple[str, str], Dict[str, Any]] = {}
 # Fallback for stores without their own extras lock (including lightweight
 # test stores). Real ConversationStore writers share its per-conversation lock.
@@ -280,7 +286,10 @@ def _stored_context_messages(conversation_id: str, agent_name: str,
                              store: Any) -> Any:
     ctx_data = store.load_agent_context(conversation_id, agent_name)
     if ctx_data is None:
-        ctx_data = store.load_transcript_for_agent(conversation_id, agent_name) or []
+        # Bounded tail only, read in reverse from the last segment.
+        ctx_data = store.load_transcript_tail_for_agent(
+            conversation_id, agent_name,
+            limit=_NO_CONTEXT_TAIL_ROWS) or []
     return ctx_data or []
 
 

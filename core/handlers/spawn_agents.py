@@ -67,6 +67,10 @@ def resolve_context_messages(mode: str, conversation_id: str,
     The shared context vocabulary — 'isolated', 'last:N', 'summary:N',
     'full' — used by sub-agent spawning, task assignment, and realtime
     voice sessions.
+
+    'full' and 'summary:0' mean the conversation's compacted shared context
+    (summary header plus the shared rows after it), exactly what every agent
+    receives: a sub-agent never receives the whole transcript.
     """
     kind, separator, amount = mode.partition(":")
     count = None
@@ -85,7 +89,9 @@ def resolve_context_messages(mode: str, conversation_id: str,
     from core.conversation_store import ConversationStore
     store = ConversationStore.instance()
     if mode == "full" or count == 0:
-        raw = store.load(conversation_id, user_id=user_id) or []
+        if not store.readable_by(conversation_id, user_id):
+            return []
+        raw = store.load_compacted_shared_for_agent(conversation_id, "") or []
         messages = [message for row in raw if (message := _shared_context_message(row))]
         if mode == "full":
             return messages

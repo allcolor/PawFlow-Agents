@@ -155,11 +155,12 @@ def _replay_tool_calls(row: dict) -> list:
 
 def _messages(conversation_id: str, user_id: str, current: dict) -> list:
     from core.conversation_store import ConversationStore
-    rows = ConversationStore.instance().load(
-        conversation_id, user_id=user_id) or []
+    page = ConversationStore.instance().load_page(
+        conversation_id, limit=200, user_id=user_id) or {}
+    rows = page.get("messages") or []
     result = []
     known_calls: set[str] = set()
-    for row in rows[-200:]:
+    for row in rows:
         role = str(row.get("role") or "")
         if role not in {"user", "assistant", "system", "tool"}:
             continue

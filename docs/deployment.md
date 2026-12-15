@@ -49,9 +49,21 @@ pagination (`load_page`) reads backward, while `load_window_by_index` uses the
 segment index's exact display-row counts to jump directly to the segment that
 owns an absolute message index. Full-history operations such as filtered
 counts, broad searches, and unresolved anchor lookup still stream bounded
-windows, but retain only the page they return. `ConversationStore.load()`
-loads everything and exists for the callers that genuinely need the full
-conversation; a request handler is not one of them. Conversations reach
+windows, but retain only the page they return. There is no whole-transcript
+loader: `ConversationStore` deliberately has no `load()`, and nothing ever
+materializes a conversation in memory. Each need has a bounded reader -- a
+tail (`load_page`, `load_transcript_tail_for_agent`, `load_shared_tail`), the
+compacted context every agent receives (`load_compacted_shared_for_agent`),
+one message (`find_message`), one index (`msg_id_at_display_index`), or a walk
+in bounded windows (`iter_display_windows`) for exports, searches, statistics
+and file cleanup. Exports are streamed to a temporary file and copied into
+the FileStore in chunks (`FileStore.store_file`); `SegmentedJsonl`
+`replace_dicts`/`replace_lines`/`rewrite` stage rows one by one and swap the
+segment directory at the end, so encryption, truncation and rewrites hold one
+row at a time. An agent's initial context is always its compacted context plus
+the latest messages, never the conversation. A 13 GB conversation OOM-killed
+the server when one gauge fell back to the whole transcript (2026-12-15).
+Conversations reach
 hundreds of thousands of messages and `read_history` is called in chains, so a
 direct index reader whose cost tracks the conversation prefix instead of the
 answer will take the server down under a handful of calls -- which is exactly

@@ -78,7 +78,7 @@ class AgentSideChannelsMixin:
                 _btw_client = client.clone_for_call()
 
             # 2. Build lightweight context: system + last N messages (truncated)
-            raw = store.load(conversation_id) or []
+            raw = (store.load_page(conversation_id, limit=6) or {}).get("messages") or []
             recent = self._deserialize_messages(raw[-6:], conversation_id=conversation_id) if len(raw) > 6 else self._deserialize_messages(raw, conversation_id=conversation_id)
             # Truncate each message content to keep context small
             summary_parts = []

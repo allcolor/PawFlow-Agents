@@ -143,28 +143,21 @@ def _handle_misc(self, action, body, store, user_id, flowfile):
         if not conv_id:
             flowfile.set_content(json.dumps({"error": "Missing conversation_id"}).encode())
             return [flowfile]
-        # Load source conversation
-        src_msgs = store.load(conv_id, user_id=user_id)
-        if not src_msgs:
+        # Clone on disk (git clone of the conversation directory): the
+        # transcript and contexts are copied as files, never loaded.
+        if not store.readable_by(conv_id, user_id):
             flowfile.set_content(json.dumps({"error": "Source conversation not found"}).encode())
             return [flowfile]
-        # Create new conversation
-        new_id = store.generate_id()
-        store.save(new_id, src_msgs, user_id=user_id)
-        # Copy extras (active_resources, nicknames, overrides, etc.)
-        src_extras = store.get_extras(conv_id, user_id=user_id) or {}
-        for key, val in src_extras.items():
-            if not key.startswith("cancel_checkpoint:"):
-                store.set_extra(new_id, key, val, user_id=user_id)
-        # Copy agent contexts
-        agent_ctxs = store.list_agent_contexts(conv_id)
-        for agent_name, status in agent_ctxs.items():
-            if agent_name == "*":
-                continue  # skip shared status marker
-            if status == "diverged":
-                ctx_data = store.load_agent_context(conv_id, agent_name)
-                if ctx_data:
-                    store.save_agent_context(new_id, agent_name, ctx_data)
+        try:
+            new_id = store.fork(conv_id, user_id)
+        except (ValueError, RuntimeError) as exc:
+            flowfile.set_content(json.dumps({"error": str(exc)}).encode())
+            flowfile.set_attribute("http.response.status", "409")
+            return [flowfile]
+        # A cancel checkpoint belongs to the source's in-flight turns.
+        for key in list((store.get_extras(new_id, user_id=user_id) or {}).keys()):
+            if key.startswith("cancel_checkpoint:"):
+                store.set_extra(new_id, key, None, user_id=user_id)
         # Set fork name via extra
         if fork_name:
             store.set_extra(new_id, "title", fork_name, user_id=user_id)
@@ -292,9 +285,14 @@ def _handle_misc(self, action, body, store, user_id, flowfile):
         lines = ["## Session Statistics\n"]
         try:
             # Per-agent usage from conversation source metadata
-            all_msgs = store.load(conv_id, user_id=user_id) or [] if conv_id else []
             agent_stats = {}  # agent -> {tokens_in, tokens_out, calls, models}
-            for m in all_msgs:
+            message_total = 0
+            # Bounded windows: aggregates only, the conversation is never
+            # held in memory.
+            windows = (store.iter_display_windows(conv_id)
+                       if conv_id and store.readable_by(conv_id, user_id) else ())
+            for m in (m for _start, window in windows for m in window):
+                message_total += 1
                 src = m.get("source") if isinstance(m, dict) else getattr(m, "source", None)
                 if not src or not isinstance(src, dict):
                     continue
@@ -326,7 +324,7 @@ def _handle_misc(self, action, body, store, user_id, flowfile):
             # Conversation count
             all_convs = store.list_conversations(user_id=user_id)
             lines.append(f"\n**Conversations**: {len(all_convs)}")
-            lines.append(f"**Messages in current**: {len(all_msgs)}")
+            lines.append(f"**Messages in current**: {message_total}")
 
         except Exception as e:
             lines.append(f"Error collecting stats: {e}")

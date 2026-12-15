@@ -707,10 +707,9 @@ class AgentActionsMixin(_AgentActionsConvMixin):
                         data = store.load_agent_context(conv_id, agent)
                         if data is not None:
                             return data
-                    data = store.load_context(conv_id)
-                    if data is not None:
-                        return data
-                    return store.load(conv_id)
+                    # Compacted views only: the transcript is never a
+                    # context. Without one there is nothing to refresh.
+                    return store.load_context(conv_id)
 
                 for active_agent, active_ctx in _matching_active_contexts(target_agent):
                     raw = _load_context_for(active_agent)

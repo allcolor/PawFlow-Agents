@@ -381,9 +381,11 @@ python scripts/repair_contexts.py <conversation_id> --shared --agent assistant
 python scripts/repair_contexts.py <conversation_id> --shared --agent assistant --apply
 ```
 
-The script rebuilds `shared.jsonl` from the transcript shared projection and
-agent contexts from `ConversationStore.load_transcript_for_agent()`, preserving
-provider-independent PawFlow context semantics.
+The script rebuilds `shared.jsonl` from the shared projection of a bounded
+transcript tail (`load_shared_tail`) and agent contexts from
+`ConversationStore.load_transcript_tail_for_agent()`; older history lives in
+the summary buckets. `--tail N` sets the number of newest rows (default
+`COMPACT_TAIL_MESSAGES`). The transcript is never loaded whole.
 
 ---
 

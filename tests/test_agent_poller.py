@@ -1105,8 +1105,10 @@ def test_due_wake_never_loads_the_full_transcript(
     task = _active_task(cid, [])
     _schedule(cid, f"{cid}{key_suffix}", reason)
     store = ConversationStore.instance()
-    monkeypatch.setattr(store, "load", MagicMock(
-        side_effect=AssertionError("poller loaded the full transcript")))
+    # The store has no whole-transcript loader; a wake must not even walk it.
+    assert not hasattr(store, "load")
+    monkeypatch.setattr(store, "iter_display_windows", MagicMock(
+        side_effect=AssertionError("poller walked the full transcript")))
     with patch("tasks.ai.agent_poller.threading.Thread") as thread_cls:
         task._poll_once()
     workers = [call for call in thread_cls.call_args_list

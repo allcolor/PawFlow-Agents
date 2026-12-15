@@ -1,5 +1,6 @@
 """A2A publication, transport, client, routing, and UI tests."""
 
+from tests._transcript import transcript
 import hashlib
 import json
 import re
@@ -171,7 +172,7 @@ def test_target_only_message_is_audited_but_not_shared(monkeypatch):
         store.append_message(cid, message, agent_name="Agent",
                              user_id="a2a-test-user")
         assert any(row.get("content") == "private inbound request"
-                   for row in store.load(cid, user_id="a2a-test-user"))
+                   for row in transcript(store, cid, user_id="a2a-test-user"))
         assert any(row.get("content") == "private inbound request"
                    for row in (store.load_agent_context(cid, "Agent") or []))
         assert not any(row.get("content") == "private inbound request"

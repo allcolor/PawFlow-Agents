@@ -27,7 +27,7 @@ class _Store:
     def load_agent_context(self, *_args, **_kwargs):
         return []
 
-    def load_transcript_for_agent(self, *_args, **_kwargs):
+    def load_transcript_tail_for_agent(self, *_args, **_kwargs):
         return []
 
     def get_extra_snapshot(self, *_args, **_kwargs):

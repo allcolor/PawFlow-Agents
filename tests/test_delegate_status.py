@@ -207,10 +207,11 @@ class TestDelegateStatusHandler:
             store_dir=str(tmp_path / "shared-live-conversations"))
         store.save(conv, transcript, user_id="user1")
 
+        assert not hasattr(store, "load")
         with patch.object(
-                store, "load",
+                store, "iter_display_windows",
                 side_effect=AssertionError(
-                    "delegate state must stream instead of loading transcript")), \
+                    "delegate state must stream instead of walking the transcript")), \
                 patch("core.conversation_store.ConversationStore.instance",
                       return_value=store):
             out = json.loads(

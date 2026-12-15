@@ -13,7 +13,8 @@ from core.llm_client import LLMClient, LLMResponse, LLMToolCall
 from core.tool_registry import ToolRegistry, ToolHandler
 
 
-def test_context_summary_zero_keeps_complete_parent_context(monkeypatch):
+def test_context_summary_zero_keeps_complete_compacted_parent_context(monkeypatch):
+    """summary:0 is the whole compacted shared context, never the transcript."""
     from core.conversation_store import ConversationStore
     from core.handlers.spawn_agents import resolve_context_messages
 
@@ -23,8 +24,14 @@ def test_context_summary_zero_keeps_complete_parent_context(monkeypatch):
     ]
 
     class _Store:
-        def load(self, conversation_id, user_id=""):
+        def readable_by(self, conversation_id, user_id=""):
+            return True
+
+        def load_compacted_shared_for_agent(self, conversation_id, agent_name):
             return messages
+
+        def __getattr__(self, name):
+            raise AssertionError(f"unbounded store read: {name}")
 
     monkeypatch.setattr(
         ConversationStore, "instance", classmethod(lambda cls: _Store()))

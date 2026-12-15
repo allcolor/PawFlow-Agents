@@ -34,6 +34,18 @@ _WATCHDOG_INTERVAL_SECONDS = int(
 # A deferred retry is re-keyed as ``<cid>::pending::<sha1[:8]>``. That suffix
 # may be a reason digest; a registered agent can have the same name shape.
 _PENDING_DIGEST_RE = re.compile(r"^[0-9a-f]{8}$")
+
+
+def _task_context_tail(store, entry_key: str) -> List[Dict]:
+    """Bounded raw tail of a task sub-conversation without an agent context.
+
+    A task never receives its whole sub-conversation: the agent loop compacts
+    whatever it is handed, and this tail is the only raw input it needs.
+    """
+    from tasks.ai.agent_compaction import COMPACT_TAIL_MESSAGES
+    page = store.load_page(entry_key, limit=COMPACT_TAIL_MESSAGES) or {}
+    return page.get("messages") or []
+
 # Wake reasons that name their agent without a ``[scheduled:<agent>]`` tag.
 _TARGETED_WAKE_REASON_RES = (
     re.compile(r"^\[pending\] wake ([\w.-]+)$"),
@@ -839,7 +851,8 @@ class AgentPollerMixin(_AgentPollCheckinMixin):
                 except ValueError:
                     _task_ctx_data = None
                 try:
-                    messages_data = _task_ctx_data if _task_ctx_data is not None else store.load(entry_key)
+                    messages_data = (_task_ctx_data if _task_ctx_data is not None
+                                     else _task_context_tail(store, entry_key))
                 except ValueError:
                     messages_data = []
                 if messages_data:
@@ -870,7 +883,7 @@ class AgentPollerMixin(_AgentPollCheckinMixin):
                         store.save_agent_context(
                             entry_key, _task_context_agent, messages_data)
                     else:
-                        messages_data = store.load(entry_key)
+                        messages_data = _task_context_tail(store, entry_key)
                 if not messages_data:
                     # First iteration — sub-conv doesn't exist yet.
                     if _is_task_verify:

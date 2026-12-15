@@ -11,6 +11,7 @@ Tests cover:
 - save_agent_context / load_agent_context — per-agent context
 """
 
+from tests._transcript import transcript
 import json
 import inspect
 import subprocess
@@ -209,7 +210,7 @@ class TestCreateConversation:
             user_id=user_id,
         )
 
-        rows = warmed.load(cid)
+        rows = transcript(warmed, cid)
         assert rows[-1]["content"] == "after restart"
         assert rows[-1]["seq"] > rows[-2]["seq"]
 
@@ -241,8 +242,8 @@ class TestCreateConversation:
             {"msg": messages[1], "agent_name": "bot", "user_id": uid},
         ])
 
-        transcript = store.load(cid)
-        assert [m["content"] for m in transcript] == ["one", "two"]
+        rows = transcript(store, cid)
+        assert [m["content"] for m in rows] == ["one", "two"]
         ctx = store.load_agent_context(cid, "bot")
         assert [m["content"] for m in ctx] == ["one", "two"]
         shared = store.load_context(cid)
@@ -474,9 +475,9 @@ class TestCreateConversation:
         forked = store.fork_at_checkpoint(
             cid, checkpoint_id, user_id="alice")
 
-        assert [message["content"] for message in store.load(forked)] == [
+        assert [message["content"] for message in transcript(store, forked)] == [
             "checkpointed"]
-        assert [message["content"] for message in store.load(cid)] == [
+        assert [message["content"] for message in transcript(store, cid)] == [
             "checkpointed", "later"]
         assert store.get_extra(forked, "forked_from_checkpoint") == checkpoint_id
 
@@ -519,7 +520,7 @@ class TestCreateConversation:
                 user_id=uid,
             )
 
-        all_msgs = store.load(cid)
+        all_msgs = transcript(store, cid)
         first_seq = all_msgs[2]["seq"]
         last_seq = all_msgs[5]["seq"]
 
@@ -542,7 +543,7 @@ class TestCreateConversation:
         tail = store.load_transcript_tail_for_agent(cid, "bot", limit=4)
 
         assert [m["content"] for m in tail] == ["m8", "m9", "m10", "m11"]
-        assert len(store.load(cid)) > len(tail)
+        assert len(transcript(store, cid)) > len(tail)
 
     def test_load_shared_tail_reads_recent_window_without_tools(self, conv):
         store, cid, uid = conv
@@ -579,7 +580,7 @@ class TestCreateConversation:
             agent_name="bot",
             user_id=uid,
         )
-        msg_id = store.load(cid)[-1]["msg_id"]
+        msg_id = transcript(store, cid)[-1]["msg_id"]
 
         raw_lock = store._get_conv_lock(cid)
         state = {"locked": False, "notify_locked": None, "usage_locked": None}
@@ -618,13 +619,13 @@ class TestCreateConversation:
             agent_name="bot",
             user_id=uid,
         )
-        msg_id = store.load(cid)[-1]["msg_id"]
+        msg_id = transcript(store, cid)[-1]["msg_id"]
 
         with patch.object(SegmentedJsonl, "rewrite",
                           side_effect=AssertionError("patch_message must target one segment")):
             store.patch_message(cid, msg_id, content="patched")
 
-        assert store.load(cid)[-1]["content"] == "patched"
+        assert transcript(store, cid)[-1]["content"] == "patched"
 
     def test_set_extra_does_not_take_conversation_lock(self, conv, monkeypatch):
         store, cid, _uid = conv
@@ -996,7 +997,7 @@ class TestExtras:
         store.append_message(cid, _msg(role="assistant", content="persisted"),
                              agent_name="bot", user_id=uid)
 
-        messages = store.load(cid)
+        messages = transcript(store, cid)
         assert messages[-1]["content"] == "persisted"
 
 
@@ -1497,7 +1498,7 @@ class TestAppendMessage:
         store.append_message(cid, m, agent_name="bob", user_id=uid)
         alice_ctx = store.load_agent_context(cid, "alice")
         bob_ctx = store.load_agent_context(cid, "bob")
-        transcript = store.load(cid, user_id=uid)
+        rows = transcript(store, cid, user_id=uid)
         shared = store.load_agent_context(cid, "")
         assert not alice_ctx or not any(
             "tool output" in str(msg.get("content", ""))
@@ -1505,9 +1506,9 @@ class TestAppendMessage:
         assert bob_ctx and any(
             "tool output" in str(msg.get("content", ""))
             for msg in bob_ctx)
-        assert transcript and any(
+        assert rows and any(
             "tool output" in str(msg.get("content", ""))
-            for msg in transcript)
+            for msg in rows)
         if shared:
             assert not any(
                 "tool output" in str(msg.get("content", ""))
@@ -1666,7 +1667,7 @@ class TestAppendMessage:
         external_ctx = store.load_agent_context(cid, external_id)
         assert not target_ctx  # target delivery is owned by the inbox ingress
         assert any(row.get("msg_id") == request["msg_id"]
-                   for row in store.load(cid, user_id=uid))
+                   for row in transcript(store, cid, user_id=uid))
         assert not published_ctx or not any(
             "external request" in str(msg.get("content", ""))
             for msg in published_ctx)

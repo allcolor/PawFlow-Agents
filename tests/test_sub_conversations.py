@@ -1,4 +1,5 @@
 """Tests for sub-conversation task contexts."""
+from tests._transcript import transcript
 import time
 from core.conversation_store import ConversationStore
 
@@ -46,7 +47,7 @@ class TestSubConversations:
             {"role": "assistant", "content": "Working on it"},
         ]
         self.store.save(self.sub_id, msgs, user_id="test_user")
-        loaded = self.store.load(self.sub_id, user_id="test_user")
+        loaded = transcript(self.store, self.sub_id, user_id="test_user")
         assert len(loaded) == 3
         assert loaded[0]["content"] == "Task prompt"
 
@@ -58,7 +59,7 @@ class TestSubConversations:
         self.store.append_message(self.sub_id,
             {"role": "assistant", "content": "Done", "msg_id": "m1", "ts": 1000},
             user_id="test_user")
-        loaded = self.store.load(self.sub_id, user_id="test_user")
+        loaded = transcript(self.store, self.sub_id, user_id="test_user")
         assert len(loaded) == 2
 
     def test_sub_conv_delete(self):
@@ -67,7 +68,7 @@ class TestSubConversations:
             {"role": "user", "content": "temp"},
         ], user_id="test_user")
         self.store.delete(self.sub_id)
-        loaded = self.store.load(self.sub_id)
+        loaded = transcript(self.store, self.sub_id)
         assert loaded is None
 
     def test_sub_conv_user_isolation(self):
@@ -75,7 +76,7 @@ class TestSubConversations:
         self.store.save(self.sub_id, [
             {"role": "user", "content": "private"},
         ], user_id="test_user")
-        loaded = self.store.load(self.sub_id, user_id="other_user")
+        loaded = transcript(self.store, self.sub_id, user_id="other_user")
         assert loaded is None
 
     def test_multiple_sub_convs_hidden(self):
@@ -98,8 +99,8 @@ class TestSubConversations:
         self.store.save(self.sub_id, [
             {"role": "user", "content": "sub only"},
         ], user_id="test_user")
-        parent_msgs = self.store.load(self.parent_id, user_id="test_user")
-        sub_msgs = self.store.load(self.sub_id, user_id="test_user")
+        parent_msgs = transcript(self.store, self.parent_id, user_id="test_user")
+        sub_msgs = transcript(self.store, self.sub_id, user_id="test_user")
         # Parent should still have original 3 messages
         assert len(parent_msgs) == 3
         # Sub should have only 1

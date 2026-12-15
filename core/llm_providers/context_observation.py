@@ -50,13 +50,22 @@ class NativeContextObservationMixin:
     def _record_response_context_usage(
             self, response: Any, *, call_conversation_id: str = "",
             call_agent_name: str = "", call_user_id: str = "",
-            call_event_cid: str = "") -> None:
+            call_event_cid: str = "",
+            call_ephemeral_stream: bool = False) -> None:
         """Record and publish native input usage from a stateless API request.
 
         This runs before the driver's local token fallback. A response without
         provider usage therefore remains an estimate and cannot become the
         authoritative gauge accidentally.
+
+        An ephemeral helper call (package review, memory extraction, skill
+        loop, consult, wiki...) is not an agent turn: it has no context of its
+        own, so it never feeds or publishes a context gauge. Publishing one
+        for the pseudo-agent ``package-reviewer`` OOM-killed the server on
+        2026-12-15 (13 GB conversation, see docs/AGENT_SYSTEM.md).
         """
+        if call_ephemeral_stream:
+            return
         if self.provider in self._SESSION_CONTEXT_PROVIDERS:
             return
         if getattr(response, "input_usage_native", None) is False:

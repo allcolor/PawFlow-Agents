@@ -152,9 +152,9 @@ class WorkflowAgentRuntime:
             conversation_store = ConversationStore.instance()
 
             def contains(conversation_id: str, msg_id: str) -> bool:
-                return any(
-                    str(row.get("msg_id") or "") == msg_id
-                    for row in (conversation_store.load(conversation_id) or ()))
+                # msg_id sidecar index: never walks the transcript.
+                return conversation_store.find_message(
+                    conversation_id, msg_id) is not None
 
             def append(conversation_id: str, agent_name: str,
                        payload: dict[str, Any]) -> None:

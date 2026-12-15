@@ -2,6 +2,8 @@
 
 import json
 import logging
+import os
+import tempfile
 
 from tasks.ai.actions._conv_base import (
     _UNHANDLED,
@@ -9,6 +11,44 @@ from tasks.ai.actions._conv_base import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _write_export(store, conv_id: str, fmt: str, out) -> None:
+    """Write the export of ``conv_id`` to the text stream ``out``.
+
+    Streamed window by window: one bounded window of messages is in memory,
+    never the conversation.
+    """
+    if fmt == "json":
+        out.write("[")
+        first = True
+    else:
+        out.write(f"# Conversation {conv_id[:8]}\n\n")
+    for _start, window in store.iter_display_windows(conv_id):
+        for m in window:
+            if isinstance(m, dict):
+                role = m.get("role") or ""
+                source = m.get("source")
+                content = m.get("content", "")
+            else:
+                role = m.role or ""
+                source = getattr(m, "source", None)
+                content = m.content
+            if fmt == "json":
+                item = json.dumps({"role": role, "content": content,
+                                   "source": source},
+                                  indent=2, ensure_ascii=False)
+                out.write(("\n" if first else ",\n") + item)
+                first = False
+                continue
+            label = role.upper()
+            if source and isinstance(source, dict) and source.get("name"):
+                label = f"{label} ({source['name']})"
+            if not isinstance(content, str):
+                content = str(content)
+            out.write(f"## {label}\n\n{content}\n\n")
+    if fmt == "json":
+        out.write("\n]")
 
 
 def _handle_conv_ops(self, action, body, store, user_id, flowfile):
@@ -22,45 +62,30 @@ def _handle_conv_ops(self, action, body, store, user_id, flowfile):
             return [flowfile]
         # Read from the owner's directory, but file the export under the
         # requester: it is their download.
-        msgs = store.load(conv_id,
-                          user_id=_storage_user(store, conv_id, user_id))
-        if not msgs:
+        owner = _storage_user(store, conv_id, user_id)
+        if (not store.readable_by(conv_id, owner)
+                or not store.message_count(conv_id)):
             flowfile.set_content(json.dumps({"error": "Conversation not found or empty"}).encode())
             flowfile.set_attribute("http.response.status", "404")
             return [flowfile]
 
-        if fmt == "json":
-            export = json.dumps([
-                {"role": m.get("role", ""), "content": m.get("content", ""),
-                 "source": m.get("source", None)}
-                if isinstance(m, dict) else
-                {"role": m.role, "content": m.content,
-                 "source": getattr(m, "source", None)}
-                for m in msgs
-            ], indent=2, ensure_ascii=False)
-            filename = f"conversation_{conv_id[:8]}.json"
-        else:
-            lines = [f"# Conversation {conv_id[:8]}\n"]
-            for m in msgs:
-                if isinstance(m, dict):
-                    role = (m.get("role") or "").upper()
-                    source = m.get("source")
-                    content = m.get("content", "")
-                else:
-                    role = (m.role or "").upper()
-                    source = getattr(m, "source", None)
-                    content = m.content if isinstance(m.content, str) else str(m.content)
-                if source and isinstance(source, dict) and source.get("name"):
-                    role = f"{role} ({source['name']})"
-                lines.append(f"## {role}\n\n{content}\n")
-            export = "\n".join(lines)
-            filename = f"conversation_{conv_id[:8]}.md"
-
-        # Store in FileStore for download
+        filename = (f"conversation_{conv_id[:8]}.json" if fmt == "json"
+                    else f"conversation_{conv_id[:8]}.md")
         from core.file_store import FileStore
         mime = "application/json" if fmt == "json" else "text/markdown"
-        fid = FileStore.instance().store(filename, export.encode("utf-8"), mime,
-                                           user_id=user_id, conversation_id=conv_id)
+        # Streamed to a temp file, then copied into the FileStore in chunks.
+        fd, tmp_path = tempfile.mkstemp(prefix="pf-export-", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as out:
+                _write_export(store, conv_id, fmt, out)
+            fid = FileStore.instance().store_file(
+                filename, tmp_path, mime,
+                user_id=user_id, conversation_id=conv_id)
+        finally:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
         flowfile.set_content(json.dumps({
             "ok": True,
             "url": f"/files/{fid}/{filename}",
@@ -77,15 +102,20 @@ def _handle_conv_ops(self, action, body, store, user_id, flowfile):
             flowfile.set_content(json.dumps({"error": "Missing conversation_id"}).encode())
             flowfile.set_attribute("http.response.status", "400")
             return [flowfile]
-        _clear_msgs = store.load(conv_id, user_id=_storage_user(store, conv_id, user_id))
-        if not _clear_msgs:
+        if not store.readable_by(conv_id, _storage_user(store, conv_id, user_id)):
             flowfile.set_content(json.dumps({"error": "Conversation not found"}).encode())
             flowfile.set_attribute("http.response.status", "404")
             return [flowfile]
 
         def _do_clear():
-            deserialized = self._deserialize_messages(_clear_msgs, conversation_id=conv_id)
-            system_msgs = [m for m in deserialized if m.role == "system"]
+            # Only system rows are kept: collect them window by window.
+            system_rows = [
+                m for _start, window in store.iter_display_windows(conv_id)
+                for m in window
+                if isinstance(m, dict) and m.get("role") == "system"
+            ]
+            system_msgs = self._deserialize_messages(
+                system_rows, conversation_id=conv_id)
             serialized_ctx = self._serialize_messages(system_msgs)
             # Clear shared context
             store.save_agent_context(conv_id, "", serialized_ctx)

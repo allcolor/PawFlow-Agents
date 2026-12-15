@@ -70,30 +70,26 @@ class _CsTranscriptMixin:
             out.append(msg)
         return out
 
-    def _scan_transcript(self, lines) -> List[Dict]:
-        """Scan JSONL lines into canonical transcript messages."""
-        rows = []
-        for line in lines:
-            if not line.get("role") and not self._is_trace_update_row(line):
-                continue
-            rows.append(dict(line))
-        # Sort by (creation ts, creation seq) — see _read_ctx_file for
-        # rationale. Same invariant: order = creation, not file position.
-        rows.sort(key=lambda m: (
-            m.get("timestamp") or m.get("ts") or 0.0,
-            m.get("seq") or 0,
-        ))
-        return self._compose_display_traces(rows)
+    # There is deliberately NO method returning a whole transcript.
+    # A conversation is never materialized in memory, whatever the caller:
+    # read a bounded tail (load_page / load_transcript_tail_for_agent /
+    # load_shared_tail), the compacted context (load_compacted_shared_for_agent),
+    # one message (find_message), or walk it in bounded windows
+    # (iter_display_windows). A whole-transcript read OOM-killed the server
+    # on a 13 GB conversation (2026-12-15).
 
-    def load(self, cid: str, user_id: str = "") -> Optional[List[Dict]]:
-        """Load entire transcript (all messages)."""
+    def readable_by(self, cid: str, user_id: str = "") -> bool:
+        """Whether ``cid`` exists and ``user_id`` may read it.
+
+        The ownership check the removed whole-transcript loader applied: an
+        empty ``user_id`` or an ownerless conversation passes.
+        """
         if not self.exists(cid):
-            return None
+            return False
         if user_id:
-            cache = self._load_cache(cid)
-            if cache["user_id"] and cache["user_id"] != user_id:
-                return None
-        return self._read(cid, self._scan_transcript)
+            owner = self._load_cache(cid).get("user_id") or ""
+            return not owner or owner == user_id
+        return True
 
     def find_message(self, cid: str, msg_id: str,
                      user_id: str = "") -> Optional[Dict]:
@@ -450,6 +446,9 @@ class _CsTranscriptMixin:
         chunk = int(chunk or self._WINDOW_CHUNK)
         if chunk <= 0 or not self.exists(cid):
             return
+        # First content read of the process: physically drop legacy runtime
+        # secrets (bounded, per segment, cached; once per conversation).
+        self._scrub_persisted_secret_runtime_values(cid)
         log = self._transcript_log(cid)
         if not log.exists():
             return
@@ -720,6 +719,29 @@ class _CsTranscriptMixin:
         selected |= {i - 1 for i in selected if i}
         selected |= {i + 1 for i in selected if i + 1 < len(paths)}
         return self._iter_selected_display_windows(cid, log, paths, selected)
+
+    def msg_id_at_display_index(self, cid: str, index: int) -> str:
+        """Return the msg_id of the message at display ``index``, or "".
+
+        Reads only the segments that hold that index (one bounded window at
+        a time), so truncating "after the Nth message" never materializes
+        the transcript. Pair it with truncate_after_msg_id.
+        """
+        try:
+            index = int(index)
+        except (TypeError, ValueError):
+            return ""
+        if index < 0:
+            return ""
+        windows = self.iter_display_index_windows(cid, index, index)
+        if windows is None:
+            windows = self.iter_display_windows(cid)
+        for start, messages in windows:
+            if start <= index < start + len(messages):
+                return str(messages[index - start].get("msg_id") or "")
+            if start > index:
+                break
+        return ""
 
     def _iter_selected_display_windows(self, cid: str, log, paths,
                                        selected) -> Any:
@@ -1040,6 +1062,7 @@ class _CsTranscriptMixin:
             cache = self._load_cache(cid)
             if cache["user_id"] and cache["user_id"] != user_id:
                 return None
+        self._scrub_persisted_secret_runtime_values(cid)
         log = self._transcript_log(cid)
         total = self.message_count(cid)
         # _read_tail reads the file without holding the conv lock.

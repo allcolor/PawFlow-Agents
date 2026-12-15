@@ -12,6 +12,7 @@ Tests cover:
 - i18n keys
 """
 
+from tests._transcript import transcript
 import json
 import tempfile
 import unittest
@@ -1537,8 +1538,8 @@ class TestAgentLoopPersistentContext(unittest.TestCase):
         data = json.loads(result[0].get_content())
         assert data["status"] == "accepted"
 
-        transcript = store.load("cx4", user_id="testuser")
-        assert [m["msg_id"] for m in transcript] == ["m1", "m2"]
+        rows = transcript(store, "cx4", user_id="testuser")
+        assert [m["msg_id"] for m in rows] == ["m1", "m2"]
         shared = store.load_context("cx4")
         assert [m["content"] for m in shared] == ["msg1", "resp1"]
         agent_ctx = store.load_agent_context("cx4", "assistant")
@@ -1574,7 +1575,7 @@ class TestAgentLoopPersistentContext(unittest.TestCase):
                 {"conversation_id": "cx5", "msg_id": "b2"},
                 store, "testuser", ff_msg)
         assert json.loads(result[0].get_content())["status"] == "accepted"
-        assert [m["msg_id"] for m in store.load("cx5", user_id="testuser")] == ["a1", "b2"]
+        assert [m["msg_id"] for m in transcript(store, "cx5", user_id="testuser")] == ["a1", "b2"]
 
         store.save("cx5", [
             {"role": "user", "content": "a", "msg_id": "a1"},
@@ -1599,7 +1600,7 @@ class TestAgentLoopPersistentContext(unittest.TestCase):
         restart_ctx = store.get_extra("cx5", "_restart_from_context")
         assert restart_ctx["msg_id"] == "c3"
         assert restart_ctx["boundary_msg_id"] == "b2"
-        assert [m["msg_id"] for m in store.load("cx5", user_id="testuser")] == ["a1", "b2"]
+        assert [m["msg_id"] for m in transcript(store, "cx5", user_id="testuser")] == ["a1", "b2"]
 
         store.save_agent_context("cx5", "assistant", [
             {"role": "user", "content": "a", "msg_id": "a1"},
@@ -1619,7 +1620,7 @@ class TestAgentLoopPersistentContext(unittest.TestCase):
                 {"conversation_id": "cx5", "restart_index": 0},
                 store, "testuser", ff_zero)
         assert json.loads(result[0].get_content())["status"] == "accepted"
-        assert store.load("cx5", user_id="testuser") == []
+        assert transcript(store, "cx5", user_id="testuser") == []
         assert store.get_extra("cx5", TRANSCRIPT_GENERATION) == before_zero + 1
         assert store.load_context("cx5") in (None, [])
         assert store.load_agent_context("cx5", "assistant") is None
@@ -2243,7 +2244,7 @@ class TestContextActionsAsync(unittest.TestCase):
         assert ack["status"] == "accepted"
         assert data is not None
         assert data["ok"] is True
-        assert store.load("ctx_edit_transcript", user_id="testuser")[0]["content"] == "modified from transcript"
+        assert transcript(store, "ctx_edit_transcript", user_id="testuser")[0]["content"] == "modified from transcript"
         assert store.load_context("ctx_edit_transcript")[0]["content"] == "modified from transcript"
         assert store.load_agent_context("ctx_edit_transcript", "assistant")[0]["content"] == "modified from transcript"
 

@@ -272,12 +272,18 @@ class ReadParentContextHandler(ToolHandler):
             return ("No parent conversation available (this agent was not "
                     "spawned from a conversation).")
 
-        last_n = arguments.get("last_n", 20)
+        try:
+            last_n = max(1, min(int(arguments.get("last_n", 20) or 20), 200))
+        except (TypeError, ValueError):
+            return "Error: last_n must be an integer"
         try:
             from core.conversation_store import ConversationStore
             store = ConversationStore.instance()
-            raw = store.load(self._parent_conversation_id,
-                             user_id=self._user_id) or []
+            # Bounded tail: a few extra rows absorb filtered system rows.
+            page = store.load_page(self._parent_conversation_id,
+                                   limit=last_n + 20,
+                                   user_id=self._user_id) or {}
+            raw = page.get("messages") or []
             non_system = [m for m in raw if m.get("role") != "system"]
             recent = non_system[-last_n:]
             lines = []

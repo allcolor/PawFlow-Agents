@@ -167,34 +167,14 @@ class _CsAgentCtxMixin:
             "limit": limit_i,
         }
 
-    def load_transcript_for_agent(self, cid: str, agent_name: str
-                                   ) -> Optional[List[Dict]]:
-        """Return the full transcript personalized for one agent.
-
-        This is the right source for compaction: it contains everything
-        (user messages, every agent's assistant turns, tool_call rows,
-        tool_results) and — unlike agent context — never includes a
-        previously-injected compaction summary. Compacting from here
-        can never layer stale summaries on top of each other.
-
-        Personalization:
-        - Own assistant/thinking/tool_call rows: kept as-is
-        - Own tool messages: kept as-is (they belong to the agent's turn)
-        - Other agents' messages: role=user, content prefixed "[Agent X]:"
-        - User messages: role=user, prefixed "[User to agent X]:" when targeted
-        - Other agents' thinking/tool_call/tool results: dropped (private to them)
-        """
-        if not self.exists(cid):
-            return None
-        canon = self._canon_agent(agent_name) if agent_name else ""
-        raw = self.load(cid)
-        if not raw:
-            return None
-        return self._personalize_transcript_for_agent(raw, canon)
-
     def load_transcript_tail_for_agent(self, cid: str, agent_name: str,
                                        limit: int = 1000) -> Optional[List[Dict]]:
         """Return a recent transcript tail personalized for one agent.
+
+        Personalization: own assistant/thinking/tool_call/tool rows are kept;
+        other agents' messages become role=user prefixed "[Agent X]:"; user
+        messages targeted at another agent are prefixed; other agents'
+        private rows are dropped. Never reads more than ``limit`` rows.
 
         Provider-triggered compaction only needs recent raw fidelity; old
         history comes from the shared bucket header. Read from the tail so a

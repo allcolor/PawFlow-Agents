@@ -14,6 +14,7 @@ Two things were missing from that move:
   twice, the second taking it from the first.
 """
 
+from tests._transcript import transcript
 import json
 
 import pytest
@@ -197,7 +198,7 @@ def test_a_refused_move_leaves_the_conversation_readable(store, conv, users):
     after = ca._reassign_if_owner_is_gone(conv, stale, OTHER, store=store)
 
     assert after.can_write
-    assert store.load(conv, user_id=after.storage_user_id)
+    assert transcript(store, conv, user_id=after.storage_user_id)
 
 
 def test_owner_publication_waits_for_resources_and_filestore_under_concurrency(
@@ -295,4 +296,4 @@ def test_publication_failure_rolls_back_conversation_resources_and_files(
     assert not (repository / "agents" / "users" / COLLAB / conv).exists()
     assert files.get_metadata(fid)["user_id"] == OWNER
     assert files.get(fid, user_id=OWNER)[1] == b"contract"
-    assert store.load(conv, user_id=OWNER)
+    assert transcript(store, conv, user_id=OWNER)

@@ -299,6 +299,7 @@ class _LLMClientDriverMixin:
                 call_agent_name=call_agent_name or "",
                 call_user_id=call_user_id or "",
                 call_event_cid=call_event_cid or "",
+                call_ephemeral_stream=bool(call_ephemeral_stream),
             )
             if self.provider not in (*ACP_PROVIDERS, "opencode", "cc_mcp", "codex_mcp", "agy_mcp") and not result.has_input_usage() and messages:
                 result.tokens_in = count_messages_tokens(messages)
@@ -714,6 +715,7 @@ class _LLMClientDriverMixin:
                 call_agent_name=call_agent_name or "",
                 call_user_id=call_user_id or "",
                 call_event_cid=call_event_cid or "",
+                call_ephemeral_stream=bool(call_ephemeral_stream),
             )
             if self.provider not in (*ACP_PROVIDERS, "opencode", "cc_mcp", "codex_mcp", "agy_mcp") and not result.has_input_usage() and messages:
                 result.tokens_in = count_messages_tokens(messages)

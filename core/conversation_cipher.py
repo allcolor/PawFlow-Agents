@@ -144,6 +144,24 @@ class RowCodec:
 # Migration primitives (the "migration job" of RFC phase 2)
 # --------------------------------------------------------------------------
 
+def _rewrite_streamed(src, dst) -> int:
+    """Stream every row of ``src`` into ``dst`` (same path); return the count.
+
+    replace_dicts stages rows one by one and swaps the directory at the end,
+    so a conversation of any size is rewritten with one row in memory.
+    """
+    count = 0
+
+    def _rows():
+        nonlocal count
+        for row in src.iter_rows():
+            count += 1
+            yield row
+
+    dst.replace_dicts(_rows())
+    return count
+
+
 def encrypt_log(path, dek: bytes) -> int:
     """Rewrite a SegmentedJsonl stream in place, encrypting content fields.
 
@@ -156,9 +174,7 @@ def encrypt_log(path, dek: bytes) -> int:
     src = SegmentedJsonl(path)
     if not src.exists():
         return 0
-    rows = list(src.iter_rows())
-    SegmentedJsonl(path, codec=RowCodec(dek)).replace_dicts(rows)
-    return len(rows)
+    return _rewrite_streamed(src, SegmentedJsonl(path, codec=RowCodec(dek)))
 
 
 def decrypt_log(path, dek: bytes) -> int:
@@ -168,6 +184,4 @@ def decrypt_log(path, dek: bytes) -> int:
     src = SegmentedJsonl(path, codec=RowCodec(dek))
     if not src.exists():
         return 0
-    rows = list(src.iter_rows())
-    SegmentedJsonl(path).replace_dicts(rows)
-    return len(rows)
+    return _rewrite_streamed(src, SegmentedJsonl(path))

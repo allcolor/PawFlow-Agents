@@ -1,5 +1,6 @@
 """Tests for segmented JSONL storage."""
 
+from tests._transcript import transcript
 import json
 import os
 import threading
@@ -653,7 +654,7 @@ def test_conversation_store_mutates_segmented_transcript(tmp_path):
     assert [m["content"] for m in page["messages"]] == ["before"]
 
     assert store.edit_message(cid, msg["msg_id"], "after") == 1
-    assert store.load(cid)[0]["content"] == "after"
+    assert transcript(store, cid)[0]["content"] == "after"
 
     trace_id = uuid.uuid4().hex[:12]
     assert store.create_display_trace(cid, trace_id, {"type": "agent", "name": "bot"})
@@ -663,7 +664,7 @@ def test_conversation_store_mutates_segmented_transcript(tmp_path):
             cid, trace_id, {"kind": "step", "label": "run"}, "trace text")
     raw = list(store._transcript_log(cid).iter_rows())
     assert [r.get("t") for r in raw if r.get("t")] == ["trace_update"]
-    traces = [m for m in store.load(cid) if m.get("trace_id") == trace_id]
+    traces = [m for m in transcript(store, cid) if m.get("trace_id") == trace_id]
     assert traces[0]["trace"][0]["label"] == "run"
     assert traces[0]["content"] == "trace text"
     page_traces = [
@@ -674,6 +675,6 @@ def test_conversation_store_mutates_segmented_transcript(tmp_path):
     assert page_traces[0]["content"] == "trace text"
 
     assert store.delete_message(cid, msg["msg_id"])
-    assert [m.get("msg_id") for m in store.load(cid)] == [traces[0]["msg_id"]]
+    assert [m.get("msg_id") for m in transcript(store, cid)] == [traces[0]["msg_id"]]
 
     ConversationStore.reset()

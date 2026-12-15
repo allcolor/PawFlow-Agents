@@ -1,5 +1,6 @@
 """Native compaction during a captured turn must hand back to PawFlow."""
 
+from tests._transcript import transcript
 import threading
 import time
 import uuid
@@ -61,7 +62,7 @@ def capture_compact(monkeypatch, tmp_path):
     def flush(**_kwargs):
         trace.append("flush")
         if controls["flush"] and pending:
-            save_messages(store.load(cid, user_id="user") + pending)
+            save_messages(transcript(store, cid, user_id="user") + pending)
             pending.clear()
         return controls["flush"]
 
@@ -100,7 +101,7 @@ def capture_compact(monkeypatch, tmp_path):
         assert trace.index("flush") < trace.index("kill")
         assert trace.count("flush") == 2
         trace.append("compact")
-        controls["compacted_messages"] = source.load(cid, user_id="user")
+        controls["compacted_messages"] = transcript(source, cid, user_id="user")
         latest = next(msg for msg in controls["compacted_messages"] if msg["msg_id"] == "latest")
         assert latest["msg_id"] == "latest"
         assert latest["attachments"][0]["file_id"] == "shot"
@@ -176,7 +177,7 @@ def test_capture_rechecks_ownership_after_waiting_for_context_lock(
 def test_short_capture_preserves_native_session_when_compaction_is_rejected(capture_compact):
     svc, state, _task, trace, controls = capture_compact
     store = controls["store"]
-    controls["save_messages"](store.load("capture-compact", user_id="user")[:3])
+    controls["save_messages"](transcript(store, "capture-compact", user_id="user")[:3])
     state.events.put({"type": "hook", "hook_event_name": "PreCompact"})
     svc._run_manual_capture(state.session_token)
     assert not state.closed
@@ -193,7 +194,7 @@ def test_capture_persists_unfinished_blocks_before_counting_and_compacting(
     svc, state, _task, trace, controls = capture_compact
     state.provider = provider
     store = controls["store"]
-    original = store.load("capture-compact", user_id="user")
+    original = transcript(store, "capture-compact", user_id="user")
     controls["save_messages"](original[:2] + [original[-1]])
     for kind, text in [("reasoning_summary_text", "pending thought"),
                        ("output_text", "accepted text before compact")]:
@@ -307,7 +308,7 @@ def test_capture_caller_observes_compaction_failure(capture_compact, monkeypatch
     epoch = svc.claim_consumer(state.session_token, kind="capture")
     svc._active_turn_marker(state, register=True)
     if failure == "short":
-        controls["save_messages"](controls["store"].load(
+        controls["save_messages"](transcript(controls["store"],
             "capture-compact", user_id="user")[:3])
     elif failure == "lock":
         monkeypatch.setattr(task, "_acquire_context_op", lambda *_a, **_k: False)

@@ -9,7 +9,7 @@ import shutil
 import threading
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
 
 DEFAULT_MAX_ROWS = int(os.getenv("PAWFLOW_JSONL_SEGMENT_ROWS", "5000") or "5000")
 DEFAULT_MAX_BYTES = int(os.getenv("PAWFLOW_JSONL_SEGMENT_BYTES", str(8 * 1024 * 1024)) or str(8 * 1024 * 1024))
@@ -297,17 +297,26 @@ class SegmentedJsonl(_SegmentedJsonlIOMixin):
         )
 
     def replace_dicts(self, rows: Iterable[Dict[str, Any]]) -> None:
+        """Replace the whole stream with ``rows``, streamed.
+
+        ``rows`` may be a generator reading this same log: rows are written
+        one by one into a staging directory that replaces the live one only
+        at the end, so memory stays bounded by one row whatever the size of
+        the stream.
+        """
+        self._commit_staged(self._stage_lines(self._encoded_lines(rows)))
+
+    def _encoded_lines(self, rows: Iterable[Dict[str, Any]]
+                       ) -> Iterator[Tuple[str, bool]]:
+        """Yield ``(jsonl_line, has_role)`` for each row, sanitized/encoded."""
         from core.secret_sanitization import strip_secret_runtime_values
 
-        lines = []
-        role_flags = []
         for row in rows:
             row = strip_secret_runtime_values(row)
-            role_flags.append(bool(row.get("role")))
+            has_role = bool(row.get("role"))
             if self.codec is not None:
                 row = self.codec.encode(row)
-            lines.append(json.dumps(row, ensure_ascii=False) + "\n")
-        self.replace_lines(lines, role_flags=role_flags)
+            yield json.dumps(row, ensure_ascii=False) + "\n", has_role
 
     def truncate_after_msg_id(self, msg_id: str) -> Dict[str, Any]:
         """Keep rows through ``msg_id`` and discard everything after it.
@@ -443,6 +452,26 @@ class SegmentedJsonl(_SegmentedJsonlIOMixin):
 
     def replace_lines(self, lines: Iterable[str],
                       role_flags: Optional[Iterable[bool]] = None) -> None:
+        """Replace the whole stream with ``lines``, streamed (see replace_dicts)."""
+        role_iter = iter(role_flags) if role_flags is not None else None
+
+        def _pairs() -> Iterator[Tuple[str, bool]]:
+            for line in lines:
+                line = line if line.endswith("\n") else line + "\n"
+                has_role = (bool(next(role_iter)) if role_iter is not None
+                            else self._line_has_role(line))
+                yield line, has_role
+
+        self._commit_staged(self._stage_lines(_pairs()))
+
+    def _stage_lines(self, pairs: Iterable[Tuple[str, bool]]
+                     ) -> Tuple[Path, Dict[str, Any]]:
+        """Write ``(line, has_role)`` pairs into a staging segment directory.
+
+        Each line goes straight to its segment file through one open handle;
+        nothing is buffered beyond the current line. Returns the staging
+        directory and its index; the caller commits or discards it.
+        """
         self._close_append_handles(self.segment_dir)
         self._close_append_handles(self.flat_path)
         self.flat_path.parent.mkdir(parents=True, exist_ok=True)
@@ -457,24 +486,37 @@ class SegmentedJsonl(_SegmentedJsonlIOMixin):
             "segments": [],
             "total_rows": 0,
         }
-        pending_by_path: Dict[Path, List[str]] = {}
-        role_iter = iter(role_flags) if role_flags is not None else None
-        for line in lines:
-            line = line if line.endswith("\n") else line + "\n"
-            has_role = (bool(next(role_iter)) if role_iter is not None
-                        else self._line_has_role(line))
-            line_bytes = len(line.encode("utf-8"))
-            current = self._current_segment(index, tmp_dir, next_bytes=line_bytes)
-            pending_by_path.setdefault(tmp_dir / current["file"], []).append(line)
-            current["rows"] = int(current.get("rows") or 0) + 1
-            current["role_rows"] = int(
-                current.get("role_rows") or 0) + int(has_role)
-            current["bytes"] = int(current.get("bytes") or 0) + line_bytes
-            index["total_rows"] = int(index.get("total_rows") or 0) + 1
-        for path, path_lines in pending_by_path.items():
-            with open(path, "w", encoding="utf-8") as fh:
-                fh.writelines(path_lines)
+        handle = None
+        handle_name = ""
+        try:
+            for line, has_role in pairs:
+                line_bytes = len(line.encode("utf-8"))
+                current = self._current_segment(
+                    index, tmp_dir, next_bytes=line_bytes)
+                if current["file"] != handle_name:
+                    if handle is not None:
+                        handle.close()
+                    handle_name = current["file"]
+                    handle = open(tmp_dir / handle_name, "w", encoding="utf-8")
+                handle.write(line)
+                current["rows"] = int(current.get("rows") or 0) + 1
+                current["role_rows"] = int(
+                    current.get("role_rows") or 0) + int(has_role)
+                current["bytes"] = int(current.get("bytes") or 0) + line_bytes
+                index["total_rows"] = int(index.get("total_rows") or 0) + 1
+        except BaseException:
+            if handle is not None:
+                handle.close()
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+            raise
+        if handle is not None:
+            handle.close()
         (tmp_dir / _INDEX_NAME).write_text(json.dumps(index, ensure_ascii=False, indent=2), encoding="utf-8")
+        return tmp_dir, index
+
+    def _commit_staged(self, staged: Tuple[Path, Dict[str, Any]]) -> None:
+        """Swap a staging directory from _stage_lines in as the live stream."""
+        tmp_dir, index = staged
         if self.segment_dir.exists():
             shutil.rmtree(self.segment_dir)
         tmp_dir.replace(self.segment_dir)
@@ -483,18 +525,29 @@ class SegmentedJsonl(_SegmentedJsonlIOMixin):
         self._remember_index(index, flushed=True)
 
     def rewrite(self, transform: Callable[[Dict[str, Any]], Optional[Dict[str, Any]]]) -> int:
+        """Apply ``transform`` to every row, streamed; None drops the row.
+
+        The rewritten stream is staged row by row and swapped in only when a
+        row changed; memory stays bounded by one row.
+        """
         changed = 0
-        out: List[Dict[str, Any]] = []
-        for row in self.iter_rows():
-            new_row = transform(dict(row))
-            if new_row is None:
-                changed += 1
-                continue
-            if new_row != row:
-                changed += 1
-            out.append(new_row)
+
+        def _rows() -> Iterator[Dict[str, Any]]:
+            nonlocal changed
+            for row in self.iter_rows():
+                new_row = transform(dict(row))
+                if new_row is None:
+                    changed += 1
+                    continue
+                if new_row != row:
+                    changed += 1
+                yield new_row
+
+        staged = self._stage_lines(self._encoded_lines(_rows()))
         if changed:
-            self.replace_dicts(out)
+            self._commit_staged(staged)
+        else:
+            shutil.rmtree(staged[0], ignore_errors=True)
         return changed
 
     def patch_first_by_msg_id(self, msg_id: str,

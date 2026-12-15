@@ -112,10 +112,12 @@ class TestIndexing:
             "role": "assistant", "content": "the appended needle",
         }, user_id=USER)
 
-        def full_load_is_the_bug(*args, **kwargs):
-            raise AssertionError("incremental refresh called store.load()")
+        def full_walk_is_the_bug(*args, **kwargs):
+            raise AssertionError("incremental refresh walked the whole transcript")
 
-        monkeypatch.setattr(store, "load", full_load_is_the_bug)
+        # No whole-transcript loader exists; an append must not even walk it.
+        assert not hasattr(store, "load")
+        monkeypatch.setattr(store, "iter_display_windows", full_walk_is_the_bug)
         stats = index.refresh(store)
 
         assert stats["messages"] == 1
@@ -169,9 +171,12 @@ class TestIndexing:
         index.refresh(store)
 
         reads = []
-        real_load = store.load
-        store.load = lambda cid, **kw: (reads.append(cid),
-                                        real_load(cid, **kw))[1]
+        real_walk = store.iter_display_windows
+        real_window = store.load_window_by_index
+        store.iter_display_windows = lambda cid, *a, **kw: (
+            reads.append(cid), real_walk(cid, *a, **kw))[1]
+        store.load_window_by_index = lambda cid, *a, **kw: (
+            reads.append(cid), real_window(cid, *a, **kw))[1]
         stats = index.refresh(store)
 
         assert reads == []

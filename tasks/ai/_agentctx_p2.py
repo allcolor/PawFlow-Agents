@@ -119,7 +119,7 @@ class _PACPhase2Mixin:
                     max_context=st._max_ctx,
                     budget_config=st._svc_cfg_early)
             else:
-                logger.warning(f"[context:{st.conversation_id[:8]}] store.load() returned None — "
+                logger.warning(f"[context:{st.conversation_id[:8]}] no agent or shared context — "
                                f"starting fresh conversation")
 
     def _pac_p2(self, st):
@@ -244,7 +244,7 @@ class _PACPhase2Mixin:
                 from core.conversation_store import ConversationStore
                 st.store = ConversationStore.instance()
                 # Ensure conversation entry exists (save minimal data)
-                if not st.store.load(st.conversation_id):
+                if not st.store.exists(st.conversation_id):
                     st._uid = st.flowfile.get_attribute("http.auth.principal") or ""
                     st.store.save(st.conversation_id, [], user_id=st._uid)
                 st.active = st.store.get_extra(st.conversation_id, "active_resources") or {}

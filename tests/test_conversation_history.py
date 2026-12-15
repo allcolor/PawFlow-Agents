@@ -8,6 +8,7 @@ Tests cover:
 - i18n keys
 """
 
+from tests._transcript import transcript
 import json
 import shutil
 import tempfile
@@ -41,7 +42,7 @@ class TestConversationStoreUserId(unittest.TestCase):
         store = ConversationStore.instance()
         store.save("c1", [{"role": "user", "content": "hi"}],
                    ttl=60, user_id="alice")
-        loaded = store.load("c1")
+        loaded = transcript(store, "c1")
         assert loaded is not None
         assert loaded[0]["content"] == "hi"
 
@@ -49,14 +50,14 @@ class TestConversationStoreUserId(unittest.TestCase):
         store = ConversationStore.instance()
         store.save("c1", [{"role": "user", "content": "hi"}],
                    ttl=60, user_id="alice")
-        loaded = store.load("c1", user_id="alice")
+        loaded = transcript(store, "c1", user_id="alice")
         assert loaded is not None
 
     def test_load_different_user_denied(self):
         store = ConversationStore.instance()
         store.save("c1", [{"role": "user", "content": "hi"}],
                    ttl=60, user_id="alice")
-        loaded = store.load("c1", user_id="bob")
+        loaded = transcript(store, "c1", user_id="bob")
         assert loaded is None
 
     def test_load_no_user_id_allows_all(self):
@@ -64,13 +65,13 @@ class TestConversationStoreUserId(unittest.TestCase):
         store.save("c1", [{"role": "user", "content": "hi"}],
                    ttl=60, user_id="alice")
         # Load without user_id = no restriction
-        loaded = store.load("c1")
+        loaded = transcript(store, "c1")
         assert loaded is not None
 
     def test_load_without_user_id_allows_all(self):
         store = ConversationStore.instance()
         store.save("c1", [{"role": "user", "content": "hi"}], ttl=60, user_id="test")
-        loaded = store.load("c1")
+        loaded = transcript(store, "c1")
         assert loaded is not None
 
     def test_list_by_user(self):
@@ -135,7 +136,7 @@ class TestConversationStoreUserId(unittest.TestCase):
             {"role": "user", "content": "v1"},
             {"role": "assistant", "content": "reply"},
         ], ttl=60, user_id="alice")  # user_id always required
-        loaded = store.load("c1", user_id="alice")
+        loaded = transcript(store, "c1", user_id="alice")
         assert loaded is not None
         assert len(loaded) == 2
 
@@ -145,7 +146,7 @@ class TestConversationStoreUserId(unittest.TestCase):
                    ttl=60, user_id="alice")
         deleted = store.delete("c1", user_id="alice")
         assert deleted is True
-        assert store.load("c1") is None
+        assert transcript(store, "c1") is None
 
     def test_delete_different_user_denied(self):
         store = ConversationStore.instance()
@@ -156,7 +157,7 @@ class TestConversationStoreUserId(unittest.TestCase):
         if deleted:
             pass  # delete no longer checks user ownership
         else:
-            assert store.load("c1") is not None
+            assert transcript(store, "c1") is not None
 
     def test_delete_no_user_restriction(self):
         store = ConversationStore.instance()
@@ -209,10 +210,10 @@ class TestConversationPersistence(unittest.TestCase):
         # Simulate restart
         store2 = self._make_store()
         assert store2.count() == 2
-        msgs = store2.load("c1", user_id="alice")
+        msgs = transcript(store2, "c1", user_id="alice")
         assert msgs is not None
         assert msgs[0]["content"] == "hello"
-        msgs2 = store2.load("c2", user_id="bob")
+        msgs2 = transcript(store2, "c2", user_id="bob")
         assert msgs2 is not None
         assert msgs2[0]["content"] == "world"
 
@@ -248,8 +249,8 @@ class TestConversationPersistence(unittest.TestCase):
         store.save("c1", [{"role": "user", "content": "secret"}],
                    ttl=3600, user_id="alice")
         store2 = self._make_store()
-        assert store2.load("c1", user_id="bob") is None
-        assert store2.load("c1", user_id="alice") is not None
+        assert transcript(store2, "c1", user_id="bob") is None
+        assert transcript(store2, "c1", user_id="alice") is not None
 
 
 # ── AgentLoopTask actions ───────────────────────────────────────────
@@ -666,7 +667,7 @@ class TestConversationStoreContext(unittest.TestCase):
         # Reset singleton — forces reload from disk
         ConversationStore.reset()
         store2 = ConversationStore(store_dir=self._tmpdir)
-        assert store2.load("old1") is not None
+        assert transcript(store2, "old1") is not None
         assert store2.load_context("old1") is None
 
     def test_context_independent_of_messages(self):
@@ -684,7 +685,7 @@ class TestConversationStoreContext(unittest.TestCase):
             "msg_id": uuid.uuid4().hex[:12], "ts": _t.time(),
         })
         # Messages have the new one
-        loaded_msgs = store.load("c1")
+        loaded_msgs = transcript(store, "c1")
         assert len(loaded_msgs) == 2
 
 

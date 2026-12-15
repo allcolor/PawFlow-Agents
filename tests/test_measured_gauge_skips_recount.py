@@ -25,7 +25,7 @@ class _CountingStore:
         return [{"role": "user", "msg_id": f"m{i}",
                  "content": "stored context " * 50} for i in range(200)]
 
-    def load_transcript_for_agent(self, *_args, **_kwargs):
+    def load_transcript_tail_for_agent(self, *_args, **_kwargs):
         return []
 
     def get_extra_snapshot(self, *_args, **_kwargs):

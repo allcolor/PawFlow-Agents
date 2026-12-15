@@ -1,3 +1,4 @@
+from tests._transcript import transcript
 import json
 import os
 import time
@@ -145,7 +146,7 @@ def test_conversation_first_load_physically_scrubs_all_content_streams(tmp_path)
             json.dumps(_leaked_row()) + "\n", encoding="utf-8")
 
     restarted = ConversationStore(store_dir=str(tmp_path / "conversations"))
-    assert restarted.load(cid, user_id="alice")
+    assert transcript(restarted, cid, user_id="alice")
 
     for path in paths:
         log = SegmentedJsonl(path)

@@ -42,7 +42,6 @@ def _handle_ctxops_k4(self, action, body, store, user_id, flowfile, _helpers):
             return [flowfile]
         restart_prompt_text = ""
         restart_original_msg_id = ""
-        _rf_msgs = None
         truncate_boundary_msg_id = ""
         if _rf_target:
             boundary = store.find_restart_boundary(conv_id, _rf_target)
@@ -72,8 +71,7 @@ def _handle_ctxops_k4(self, action, body, store, user_id, flowfile, _helpers):
             else:
                 keep_count = -1
         else:
-            _rf_msgs = store.load(conv_id, user_id=user_id)
-            if not _rf_msgs:
+            if not store.exists(conv_id):
                 flowfile.set_content(json.dumps({"error": "Conversation not found"}).encode())
                 flowfile.set_attribute("http.response.status", "404")
                 return [flowfile]
@@ -97,20 +95,27 @@ def _handle_ctxops_k4(self, action, body, store, user_id, flowfile, _helpers):
                 }).encode())
                 flowfile.set_attribute("http.response.status", "400")
                 return [flowfile]
+            # Locate the last kept message on its segment only; the cut is
+            # segment-local. The transcript is never loaded.
+            if 0 < keep_count < store.message_count(conv_id):
+                truncate_boundary_msg_id = store.msg_id_at_display_index(
+                    conv_id, keep_count - 1)
+                if not truncate_boundary_msg_id:
+                    flowfile.set_content(json.dumps({
+                        "error": f"message #{keep_count} has no msg_id",
+                    }).encode())
+                    flowfile.set_attribute("http.response.status", "404")
+                    return [flowfile]
 
-        kept_msgs = list(_rf_msgs[:keep_count]) if _rf_msgs is not None and keep_count >= 0 else []
-        drop_ids = {
-            str(m.get("msg_id") or "")
-            for m in (_rf_msgs or [])[keep_count:]
-            if isinstance(m, dict) and m.get("msg_id")
-        } if _rf_msgs is not None and keep_count >= 0 else set()
+        initial_kept = (min(keep_count, store.message_count(conv_id))
+                        if keep_count > 0 else 0)
 
         def _do_restart():
             import time as _time
 
             deleted_contexts = 0
-            kept_message_count = len(kept_msgs)
-            if _rf_target and truncate_boundary_msg_id:
+            kept_message_count = initial_kept
+            if truncate_boundary_msg_id:
                 result = store.truncate_after_msg_id(conv_id, truncate_boundary_msg_id)
                 if not result.get("found"):
                     raise ValueError(
@@ -119,8 +124,10 @@ def _handle_ctxops_k4(self, action, body, store, user_id, flowfile, _helpers):
             elif keep_count == 0:
                 lock = store._get_conv_lock(conv_id)
                 with lock:
-                    rows = list(store._transcript_log(conv_id).iter_rows())
-                    meta = next((dict(r) for r in rows if r.get("t") == "meta"), None)
+                    # Streamed: stops at the meta row, normally the first.
+                    meta = next((dict(r) for r in
+                                 store._transcript_log(conv_id).iter_rows()
+                                 if r.get("t") == "meta"), None)
                     if meta is None:
                         meta = {
                             "t": "meta", "user_id": user_id, "status": "idle",
@@ -151,8 +158,6 @@ def _handle_ctxops_k4(self, action, body, store, user_id, flowfile, _helpers):
                     if store.delete_agent_context(conv_id, agent_name):
                         deleted_contexts += 1
                 store.invalidate_claude_sessions(conv_id)
-            elif drop_ids:
-                store._remove_msg_ids_from_files(conv_id, drop_ids)
             store.set_extra(conv_id, "_restart_from_context", {
                 "msg_id": _rf_target or "",
                 "boundary_msg_id": truncate_boundary_msg_id or "",

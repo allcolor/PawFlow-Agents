@@ -479,9 +479,11 @@ def test_messages_replays_tool_calls_and_drops_orphan_tool_rows():
         {"role": "user", "msg_id": "u2", "content": {"unexpected": True}},
     ]
     store = MagicMock()
-    store.load.return_value = rows
+    store.load_page.return_value = {"messages": rows}
     with patch("core.conversation_store.ConversationStore.instance", return_value=store):
         messages = _messages("conv", "user", {"id": "q1", "content": "next"})
+    # A bounded tail, never the whole transcript.
+    assert store.load_page.call_args.kwargs["limit"] == 200
     assert [m["id"] for m in messages] == ["u1", "a1", "t1", "a2", "q1"]
     assert messages[0]["content"] == "look"
     assert messages[1]["toolCalls"] == [{

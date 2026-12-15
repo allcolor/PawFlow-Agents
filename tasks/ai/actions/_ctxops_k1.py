@@ -33,7 +33,8 @@ def _handle_ctxops_k1(self, action, body, store, user_id, flowfile, _helpers):
             flowfile.set_attribute("http.response.status", "400")
             return [flowfile]
         context_data = _ctx_load(conv_id, _ctx_agent)
-        source_data = context_data if context_data is not None else store.load(conv_id, user_id=user_id)
+        # _ctx_load already falls back to a bounded tail.
+        source_data = context_data
         if not source_data:
             flowfile.set_content(json.dumps({"error": "No context data"}).encode())
             return [flowfile]
@@ -196,10 +197,16 @@ def _handle_ctxops_k1(self, action, body, store, user_id, flowfile, _helpers):
         if mode in ("conversation", "both"):
             target_msg_count = target_cp.get("message_count", 0)
             if target_msg_count > 0:
-                # Truncate transcript to checkpoint point
-                all_msgs = store.load(conv_id, user_id=user_id)
-                if all_msgs and len(all_msgs) > target_msg_count:
-                    store.save(conv_id, all_msgs[:target_msg_count], user_id=user_id)
+                # Truncate after the checkpoint's last message: located by
+                # index on its segment only, cut segment-locally.
+                messages_before = store.message_count(conv_id)
+                if messages_before > target_msg_count:
+                    boundary_id = store.msg_id_at_display_index(
+                        conv_id, target_msg_count - 1)
+                    if not boundary_id:
+                        raise ValueError(
+                            f"checkpoint boundary #{target_msg_count} has no msg_id")
+                    store.truncate_after_msg_id(conv_id, boundary_id)
                 # Clear agent contexts (they'll be rebuilt on next message)
                 extras = store.get_extras(conv_id, user_id=user_id) or {}
                 for k in list(extras.keys()):
@@ -208,7 +215,7 @@ def _handle_ctxops_k1(self, action, body, store, user_id, flowfile, _helpers):
                 # Manual context modification → invalidate claude-code sessions
                 store.invalidate_claude_sessions(conv_id)
                 results["conversation"] = {
-                    "messages_before": len(all_msgs) if all_msgs else 0,
+                    "messages_before": messages_before,
                     "messages_after": target_msg_count,
                 }
 

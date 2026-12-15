@@ -71,6 +71,10 @@ _ACTION_ROLES = {
 # listed so the completeness test can tell reviewed from forgotten.
 _UNSCOPED_ACTIONS = frozenset()
 
+# Newest transcript rows shown when a view has no stored context. The
+# transcript itself is never read whole (see ConversationStore).
+_CTX_VIEW_TAIL_ROWS = 1000
+
 
 def _handle_context_ops(self, action, body, store, user_id, flowfile, *,
                         background=True, capture_handoff=None):
@@ -88,24 +92,26 @@ def _handle_context_ops(self, action, body, store, user_id, flowfile, *,
         """Load the context the agent actually sees right now.
 
         Same precedence as agent_loop.py at runtime: agent_context
-        first (compacted/diverged view), fallback to the personalized
-        transcript only if no per-agent context exists yet (fresh
-        conversation). This is the view the Context Editor must show.
-
-        Compaction doesn't use this function — it needs the full
-        transcript as source and calls load_transcript_for_agent
-        directly.
+        first (compacted/diverged view), then the compacted shared context.
+        The "transcript" view and an agent without stored context show a
+        bounded tail only: a conversation is never loaded whole.
         """
         if agent_name == "transcript":
-            return store.load(conv_id, user_id=user_id) or []
+            page = store.load_page(conv_id, limit=_CTX_VIEW_TAIL_ROWS,
+                                   user_id=user_id) or {}
+            return page.get("messages") or []
         _name = _ctx_agent_name(agent_name)
         if _name:
             ctx = store.load_agent_context(conv_id, _name)
             if ctx is not None:
                 return ctx
-            return store.load_transcript_for_agent(conv_id, _name) or []
+            return store.load_transcript_tail_for_agent(
+                conv_id, _name, limit=_CTX_VIEW_TAIL_ROWS) or []
         shared = store.load_context(conv_id, user_id=user_id)
-        return shared if shared is not None else (store.load(conv_id, user_id=user_id) or [])
+        if shared is not None:
+            return shared
+        return store.load_shared_tail(
+            conv_id, user_id=user_id, limit=_CTX_VIEW_TAIL_ROWS) or []
 
     def _ctx_save(conv_id, data, agent_name=""):
         """Save context for an agent (or shared if no agent)."""

@@ -257,8 +257,7 @@ def _handle_conv_core(self, action, body, store, user_id, flowfile):
                                     require_read)
         if denied:
             return denied
-        messages = store.load(conv_id, user_id=access.storage_user_id)
-        if messages is None:
+        if not store.readable_by(conv_id, access.storage_user_id):
             flowfile.set_content(json.dumps({
                 "error": "Conversation not found",
             }).encode())
@@ -266,24 +265,28 @@ def _handle_conv_core(self, action, body, store, user_id, flowfile):
             return [flowfile]
         needle = query.casefold()
         matches = []
-        for index, message in enumerate(messages):
-            if isinstance(message, dict):
-                content = message.get("content", "")
-                role = message.get("role") or message.get("type") or "?"
-                msg_id = message.get("msg_id") or message.get("id") or ""
-            else:
-                content = getattr(message, "content", "")
-                role = getattr(message, "role", "?")
-                msg_id = getattr(message, "msg_id", "")
-            searchable = content if isinstance(content, str) else json.dumps(
-                content, ensure_ascii=False)
-            if needle not in searchable.casefold():
-                continue
-            compact = " ".join(searchable.split())
-            matches.append({
-                "index": index, "msg_id": msg_id, "role": role,
-                "preview": compact[:240],
-            })
+        # Bounded windows: one window of messages in memory at a time.
+        for start, window in store.iter_display_windows(conv_id):
+            for offset, message in enumerate(window):
+                if isinstance(message, dict):
+                    content = message.get("content", "")
+                    role = message.get("role") or message.get("type") or "?"
+                    msg_id = message.get("msg_id") or message.get("id") or ""
+                else:
+                    content = getattr(message, "content", "")
+                    role = getattr(message, "role", "?")
+                    msg_id = getattr(message, "msg_id", "")
+                searchable = content if isinstance(content, str) else json.dumps(
+                    content, ensure_ascii=False)
+                if needle not in searchable.casefold():
+                    continue
+                compact = " ".join(searchable.split())
+                matches.append({
+                    "index": start + offset, "msg_id": msg_id, "role": role,
+                    "preview": compact[:240],
+                })
+                if len(matches) >= 100:
+                    break
             if len(matches) >= 100:
                 break
         flowfile.set_content(json.dumps({
@@ -445,10 +448,11 @@ def _handle_conv_core(self, action, body, store, user_id, flowfile):
                                     require_owner)
         if denied:
             return denied
-        # Collect file IDs from conversation before deleting
-        history = store.load(conv_id, user_id=access.storage_user_id)
-        if history:
-            self._cleanup_conversation_files(history)
+        # Collect file IDs before deleting, one bounded window at a time.
+        if store.readable_by(conv_id, access.storage_user_id):
+            for _start, window in store.iter_display_windows(conv_id):
+                if window:
+                    self._cleanup_conversation_files(window)
         # Cascade cleanup: flows, dynamic tools, secrets
         self._cleanup_conversation_resources(conv_id)
         deleted = store.delete(conv_id, user_id=access.storage_user_id)
@@ -470,7 +474,14 @@ def _handle_conv_core(self, action, body, store, user_id, flowfile):
                                     require_write)
         if denied:
             return denied
-        _rs_msgs = store.load(conv_id, user_id=access.storage_user_id)
+        # Summarize what an agent receives -- the compacted shared context
+        # (summary header + rows after it) -- never the whole transcript.
+        _rs_msgs = (store.load_compacted_shared_for_agent(conv_id, _rs_agent)
+                    if store.readable_by(conv_id, access.storage_user_id)
+                    else None)
+        if not _rs_msgs and store.readable_by(conv_id, access.storage_user_id):
+            _rs_msgs = store.load_shared_tail(
+                conv_id, user_id=access.storage_user_id, limit=250)
         if not _rs_msgs:
             flowfile.set_content(json.dumps({"error": "Conversation not found"}).encode())
             flowfile.set_attribute("http.response.status", "404")

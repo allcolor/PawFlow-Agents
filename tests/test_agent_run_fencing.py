@@ -8,6 +8,7 @@ run start, bumped by force stop), the effect-boundary guard in
 and the durable idempotent-ingress boundary.
 """
 
+from tests._transcript import transcript
 import json
 import threading
 from pathlib import Path
@@ -286,7 +287,7 @@ def test_duplicate_turn_id_is_refused_by_the_durable_boundary(
         # exactly what the streaming ingress turns into a duplicate ack.
         assert writer.enqueue_message_if_absent(
             dict(message), agent_name="helper", user_id="u1") is False
-        rows = ConversationStore.instance().load("conv-ing", user_id="u1")
+        rows = transcript(ConversationStore.instance(), "conv-ing", user_id="u1")
         assert [r.get("msg_id") for r in rows
                 if r.get("msg_id") == "turn-1"] == ["turn-1"]
     finally:
@@ -326,14 +327,14 @@ def test_structured_ingress_batch_is_atomically_idempotent(
 
         assert writer.enqueue_messages_if_absent(items) is True
         assert writer.enqueue_messages_if_absent(items) is False
-        rows = ConversationStore.instance().load("conv-batch", user_id="u1")
+        rows = transcript(ConversationStore.instance(), "conv-batch", user_id="u1")
         assert [row["msg_id"] for row in rows] == ["batch-tool", "batch-user"]
 
         divergent = [{**item, "msg": dict(item["msg"])} for item in items]
         divergent[0]["msg"]["content"] = "rainy"
         with pytest.raises(MessageIdempotencyConflict):
             writer.enqueue_messages_if_absent(divergent)
-        assert [row["msg_id"] for row in ConversationStore.instance().load(
+        assert [row["msg_id"] for row in transcript(ConversationStore.instance(),
             "conv-batch", user_id="u1")] == ["batch-tool", "batch-user"]
     finally:
         ConversationStore.reset()
@@ -399,7 +400,7 @@ def test_streaming_structured_ingress_is_durable_before_ack(
 
         first = submit()
         assert first["status"] == "accepted"
-        rows = store.load("conv-structured", user_id="owner")
+        rows = transcript(store, "conv-structured", user_id="owner")
         assert [(row["role"], row["msg_id"]) for row in rows] == [
             ("tool", "msg-tool"), ("user", "msg-user")]
         assert rows[0]["tool_call_id"] == "call-weather"
@@ -411,7 +412,7 @@ def test_streaming_structured_ingress_is_durable_before_ack(
         retry = submit()
         assert retry["status"] == "accepted"
         assert retry["duplicate"] is True
-        assert [(row["role"], row["msg_id"]) for row in store.load(
+        assert [(row["role"], row["msg_id"]) for row in transcript(store,
             "conv-structured", user_id="owner")] == [
                 ("tool", "msg-tool"), ("user", "msg-user")]
     finally:

@@ -92,9 +92,10 @@ class HotPaths(unittest.TestCase):
                            "target_agent": "A"}}
 
     def test_idempotent_append_finds_a_duplicate_without_a_full_load(self):
-        existing = self.store.load(CONV)[-2]  # a user row near the tail
-        with patch.object(ConversationStore, "load",
-                          side_effect=AssertionError("full load")), \
+        existing = self.store.load_page(CONV, limit=2)["messages"][0]  # a user row near the tail
+        self.assertFalse(hasattr(ConversationStore, "load"))
+        with patch.object(ConversationStore, "iter_display_windows",
+                          side_effect=AssertionError("full walk")), \
                 _Decoded() as decoded:
             inserted = self.store.append_message_if_absent(
                 CONV, dict(existing), user_id="owner")
@@ -116,8 +117,8 @@ class HotPaths(unittest.TestCase):
     # -- find_message ----------------------------------------------------------
 
     def test_find_message_returns_one_row_without_a_full_load(self):
-        with patch.object(ConversationStore, "load",
-                          side_effect=AssertionError("full load")), \
+        with patch.object(ConversationStore, "iter_display_windows",
+                          side_effect=AssertionError("full walk")), \
                 _Decoded() as decoded:
             row = self.store.find_message(CONV, "m04990", user_id="owner")
         self.assertEqual(row["content"], "message number 4990")

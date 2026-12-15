@@ -1,5 +1,6 @@
 """Isolated delegates receive durable inbox data, notices and explicit read ack."""
 
+from tests._transcript import transcript
 import threading
 from dataclasses import replace
 from types import SimpleNamespace
@@ -670,7 +671,7 @@ def test_persistent_delegate_appends_and_resumes_its_own_history(
     try:
         first = executor.execute_agent(task)
         assert first.status == "completed", first.error
-        earlier = delegate_store.load(cid, user_id="alice")
+        earlier = transcript(delegate_store, cid, user_id="alice")
         assert sorted(row["role"] for row in earlier) == ["assistant", "assistant", "tool", "tool_call"]
         call, = [row for row in earlier if row["role"] == "tool_call"]
         assert any(row["msg_id"] == call["parent_message_id"] for row in earlier)
@@ -705,7 +706,7 @@ def test_persistent_delegate_appends_and_resumes_its_own_history(
     finally:
         executor.shutdown()
 
-    restored = reopened_store.load(cid, user_id="alice")
+    restored = transcript(reopened_store, cid, user_id="alice")
     assert restored[:len(earlier)] == earlier
     assert [row["content"] for row in restored if row["role"] == "assistant"][-1] == "next answer"
     assert len({row["msg_id"] for row in restored}) == len(restored)
@@ -808,7 +809,7 @@ def test_persistent_delegate_preserves_native_input_and_answer(
         executor.shutdown()
     assert result.status == "completed", result.error
     assert result.response == "native answer"
-    rows = delegate_store.load("parent::task::native-answer", user_id="alice")
+    rows = transcript(delegate_store, "parent::task::native-answer", user_id="alice")
     assert [r["content"] for r in rows if r["role"] == "assistant" and r["content"]] == ["native answer"]
     assert sum("work" in row["content"] for row in rows) == 1
     assert sum(row["role"] == "user" for row in rows) == int(receipt_path == "none")

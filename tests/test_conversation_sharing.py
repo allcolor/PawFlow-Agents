@@ -12,6 +12,7 @@ them -- that store is what authorization resolves against, so a test store is
 never silently authorized against the production singleton.
 """
 
+from tests._transcript import transcript
 import json
 
 import pytest
@@ -665,8 +666,8 @@ class TestChannelBridgeSubmit:
 
         with pytest.raises(AgentSubmissionRejected):
             self._submit(store, talking, STRANGER)
-        transcript = store.load(talking, user_id=OWNER)
-        assert [m["content"] for m in transcript] == ["ship the release"]
+        rows = transcript(store, talking, user_id=OWNER)
+        assert [m["content"] for m in rows] == ["ship the release"]
 
     def test_a_refusal_leaves_no_waiter_for_a_turn_that_never_runs(
             self, store, talking):
@@ -870,7 +871,7 @@ class TestOwnerReassignment:
 
         ca.require_write(cid, COLLAB, store=store)
 
-        messages = store.load(cid, user_id=COLLAB)
+        messages = transcript(store, cid, user_id=COLLAB)
         assert messages and messages[0]["content"] == "still here"
 
     def test_a_live_owner_is_never_reassigned(self, store, conv, users):

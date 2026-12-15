@@ -87,7 +87,7 @@ class TestCounting:
         def whole_read_is_the_bug(*args, **kwargs):
             raise AssertionError("an append re-read the whole transcript")
 
-        monkeypatch.setattr(store, "load", whole_read_is_the_bug)
+        assert not hasattr(store, "load")
         monkeypatch.setattr(store, "iter_display_windows",
                             whole_read_is_the_bug)
 
@@ -100,10 +100,8 @@ class TestCounting:
             self, store, index, monkeypatch):
         cid = _conv(store, [{"role": "user", "content": "streamed needle"}])
 
-        def full_load_is_the_bug(*args, **kwargs):
-            raise AssertionError("reindex called store.load()")
-
-        monkeypatch.setattr(store, "load", full_load_is_the_bug)
+        # A full reindex walks bounded windows; there is no loader to call.
+        assert not hasattr(store, "load")
         index.refresh(store)
 
         assert [h["conversation_id"] for h in index.search("needle")] == [cid]

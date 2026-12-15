@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Repair PawFlow shared and per-agent context files from the transcript.
+"""Repair PawFlow shared and per-agent context files from the transcript tail.
 
 The transcript is the canonical conversation record. Shared and agent context
 files are derived views used for LLM prompting and context inspection. This
 script rebuilds those derived files when a routing/rendering bug has corrupted
-or diverged them.
+or diverged them, from a bounded tail of the transcript (older history lives
+in the summary buckets). The transcript is never loaded whole.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from core.conversation_store import ConversationStore  # noqa: E402
+from tasks.ai.agent_compaction import COMPACT_TAIL_MESSAGES  # noqa: E402
 
 
 def _counts(messages: Iterable[dict]) -> dict:
@@ -57,10 +59,8 @@ def _backup(path: Path) -> Path | None:
     return backup
 
 
-def _rebuild_shared(store: ConversationStore, cid: str) -> list[dict]:
-    transcript = store.load(cid) or []
-    candidates = store.filter_for_shared(transcript)
-    return [store._transform_for_shared(msg) for msg in candidates]
+def _rebuild_shared(store: ConversationStore, cid: str, tail: int) -> list[dict]:
+    return store.load_shared_tail(cid, limit=tail) or []
 
 
 def _agents_from_args(store: ConversationStore, cid: str, args) -> list[str]:
@@ -81,12 +81,17 @@ def main() -> int:
                         help="Rebuild every existing agent context.")
     parser.add_argument("--shared", action="store_true",
                         help="Rebuild shared.jsonl from transcript.")
+    parser.add_argument("--tail", type=int, default=COMPACT_TAIL_MESSAGES,
+                        help="Newest transcript rows to rebuild from "
+                             f"(default {COMPACT_TAIL_MESSAGES}).")
     parser.add_argument("--apply", action="store_true",
                         help="Write repaired files. Default is dry-run.")
     args = parser.parse_args()
 
     if not args.shared and not args.agent and not args.all_agents:
         parser.error("choose --shared, --agent NAME, or --all-agents")
+    if args.tail <= 0:
+        parser.error("--tail must be positive")
 
     store = ConversationStore.instance()
     cid = args.conversation_id
@@ -97,7 +102,7 @@ def main() -> int:
 
     if args.shared:
         before = store.load_agent_context(cid, "") or []
-        rebuilt = _rebuild_shared(store, cid)
+        rebuilt = _rebuild_shared(store, cid, args.tail)
         print("\n[shared]")
         print("before", _counts(before))
         print("after ", _counts(rebuilt))
@@ -110,7 +115,8 @@ def main() -> int:
 
     for agent in _agents_from_args(store, cid, args):
         before = store.load_agent_context(cid, agent) or []
-        rebuilt = store.load_transcript_for_agent(cid, agent) or []
+        rebuilt = store.load_transcript_tail_for_agent(
+            cid, agent, limit=args.tail) or []
         print(f"\n[agent:{agent}]")
         print("before", _counts(before))
         print("after ", _counts(rebuilt))

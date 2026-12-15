@@ -7,6 +7,7 @@ Covers:
 - Import execute — PawFlow and Claude Code formats with agent mapping
 """
 
+from tests._transcript import transcript
 import io
 import json
 import time
@@ -254,7 +255,7 @@ def test_pawflow_full_import_restores_buckets_context_and_filestore(store, tmp_p
     assert BucketStore.get(imported_dir).has_any()
     ctx = store.load_agent_context(imported_cid, "bot")
     assert ctx and "context sees" in ctx[0]["content"]
-    imported_msgs = store.load(imported_cid, user_id="testuser")
+    imported_msgs = transcript(store, imported_cid, user_id="testuser")
     new_file_id = next(
         part for part in imported_msgs[-1]["content"].split("/")
         if len(part) == 12 and part != fid)
@@ -266,7 +267,7 @@ def test_pawflow_full_import_restores_buckets_context_and_filestore(store, tmp_p
 
 def test_export_claude_code_format(conv):
     store, cid = conv
-    msgs = store.load(cid, user_id="testuser")
+    msgs = transcript(store, cid, user_id="testuser")
     lines = []
     for m in msgs:
         role = m.get("role", "")

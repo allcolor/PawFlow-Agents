@@ -209,8 +209,14 @@ class SubAgentExecutor(_SubAgentExecutorLoopMixin):
 
     @staticmethod
     def _load_delegate_history(task: AgentTask, cid: str) -> list[LLMMessage] | None:
-        """Bind a reusable child to the user, caller and target before loading."""
+        """Bind a reusable child to the user, caller and target before loading.
+
+        The history is the target's stored (compacted) context, or, before it
+        has one, a bounded tail of the child conversation: never the whole
+        child transcript.
+        """
         from core.conversation_store import ConversationStore
+        from tasks.ai.agent_compaction import COMPACT_TAIL_MESSAGES
         from tasks.ai.agent_serialization import AgentSerializationMixin
 
         store = ConversationStore.instance()
@@ -236,7 +242,11 @@ class SubAgentExecutor(_SubAgentExecutorLoopMixin):
                 if not store.set_extra(cid, "delegate_context_owner", route):
                     raise ValueError("Could not initialize the persistent delegate conversation.")
                 return None
-            rows = store.load(cid, user_id=task.user_id) or []
+            rows = store.load_agent_context(cid, task.agent_name)
+            if rows is None:
+                page = store.load_page(cid, limit=COMPACT_TAIL_MESSAGES,
+                                       user_id=task.user_id) or {}
+                rows = page.get("messages") or []
 
         return AgentSerializationMixin()._deserialize_messages(
             rows, conversation_id=cid)

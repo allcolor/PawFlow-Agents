@@ -135,40 +135,27 @@ class BoundedReads(unittest.TestCase):
             self._assert_bounded(arguments)
 
     def test_the_handler_never_asks_for_the_whole_transcript(self):
-        """No action may call ``store.load()``, whatever the arguments.
+        """No action can materialize the whole transcript, whatever the arguments.
 
-        The readers are bounded; the one call that is not must not creep back
-        in through a code path a size assertion happens not to cover.
+        ConversationStore has no whole-transcript loader at all, so none can
+        creep back in through a code path a size assertion happens not to
+        cover; every action still answers through the bounded readers.
         """
-        cls = type(self.store)
-        original = cls.load
-        calls = []
-
-        def spy(self_store, cid, user_id=""):
-            calls.append(cid)
-            return original(self_store, cid, user_id=user_id)
-
-        cls.load = spy
-        try:
-            for arguments in (
-                {"action": "recent"},
-                {"action": "oldest"},
-                {"action": "read", "index": 3},
-                {"action": "count", "role_filter": "user"},
-                {"action": "search", "query": "number 42"},
-                {"action": "range", "from_msg_id": "m00001",
-                 "to_msg_id": "m00009"},
-                {"action": "range_by_seq", "from_seq": 2, "to_seq": 9},
-                {"action": "range_by_date", "from_date": "1970-01-01",
-                 "to_date": "2100-01-01"},
-                {"action": "around", "from_msg_id": "m00050", "limit": 5},
-            ):
-                self.handler.execute(arguments)
-        finally:
-            cls.load = original
-        self.assertEqual(calls, [],
-                         "read_history called store.load() -- that reads the "
-                         "whole conversation to answer one page")
+        self.assertFalse(hasattr(type(self.store), "load"))
+        for arguments in (
+            {"action": "recent"},
+            {"action": "oldest"},
+            {"action": "read", "index": 3},
+            {"action": "count", "role_filter": "user"},
+            {"action": "search", "query": "number 42"},
+            {"action": "range", "from_msg_id": "m00001",
+             "to_msg_id": "m00009"},
+            {"action": "range_by_seq", "from_seq": 2, "to_seq": 9},
+            {"action": "range_by_date", "from_date": "1970-01-01",
+             "to_date": "2100-01-01"},
+            {"action": "around", "from_msg_id": "m00050", "limit": 5},
+        ):
+            self.assertIsInstance(self.handler.execute(arguments), str)
 
     def test_read_by_tail_index_skips_earlier_segments(self):
         """Bounded memory must not hide an O(index) prefix scan."""

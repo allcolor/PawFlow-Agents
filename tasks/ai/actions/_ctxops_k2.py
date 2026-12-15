@@ -101,8 +101,7 @@ def _handle_ctxops_k2(self, action, body, store, user_id, flowfile, _helpers, *,
             flowfile.set_content(json.dumps({"error": "Missing conversation_id"}).encode())
             flowfile.set_attribute("http.response.status", "400")
             return [flowfile]
-        transcript = store.load(conv_id, user_id=user_id)
-        if transcript is None:
+        if not store.readable_by(conv_id, user_id):
             flowfile.set_content(json.dumps({"error": "Conversation not found"}).encode())
             flowfile.set_attribute("http.response.status", "404")
             return [flowfile]
@@ -119,12 +118,15 @@ def _handle_ctxops_k2(self, action, body, store, user_id, flowfile, _helpers, *,
             from core.bucket_store import BucketStore
             from core.bg_bucket_builder import BgBucketBuilder
             from core.conversation_event_bus import ConversationEventBus
+            from tasks.ai.agent_compaction import COMPACT_TAIL_MESSAGES
             from tasks.ai.context_usage import (
                 compute_context_usage, persist_context_usage,
                 usage_event_payload)
 
-            shared_candidates = store.filter_for_shared(transcript)
-            shared_msgs = [store._transform_for_shared(m) for m in shared_candidates]
+            # Shared context = bounded raw tail; older history lives in the
+            # buckets rebuilt below. Never a copy of the whole transcript.
+            shared_msgs = store.load_shared_tail(
+                conv_id, user_id=user_id, limit=COMPACT_TAIL_MESSAGES) or []
             store.save_agent_context(conv_id, "", shared_msgs)
 
             bucket_store = BucketStore.get(store._conv_dir(conv_id))
@@ -197,8 +199,7 @@ def _handle_ctxops_k2(self, action, body, store, user_id, flowfile, _helpers, *,
             flowfile.set_content(json.dumps({"error": "Missing conversation_id"}).encode())
             flowfile.set_attribute("http.response.status", "400")
             return [flowfile]
-        transcript = store.load(conv_id, user_id=user_id)
-        if transcript is None:
+        if not store.readable_by(conv_id, user_id):
             flowfile.set_content(json.dumps({"error": "Conversation not found"}).encode())
             flowfile.set_attribute("http.response.status", "404")
             return [flowfile]
@@ -216,13 +217,14 @@ def _handle_ctxops_k2(self, action, body, store, user_id, flowfile, _helpers, *,
             agent_names = sorted((get_all_agent_configs(conv_id) or {}).keys())
 
         def _do_rebuild_full():
+            from tasks.ai.agent_compaction import COMPACT_TAIL_MESSAGES
+
             rebuilt = {}
             if requested_agent in ("", "ALL", "shared"):
-                shared_candidates = store.filter_for_shared(transcript)
-                shared_messages = [
-                    store._transform_for_shared(message)
-                    for message in shared_candidates
-                ]
+                # Bounded tail: "full" rebuilds every context, it never
+                # copies the whole transcript into shared.jsonl.
+                shared_messages = store.load_shared_tail(
+                    conv_id, user_id=user_id, limit=COMPACT_TAIL_MESSAGES) or []
                 store.save_agent_context(conv_id, "", shared_messages)
                 rebuilt["shared"] = len(shared_messages)
 

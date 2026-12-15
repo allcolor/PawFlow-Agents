@@ -1186,7 +1186,7 @@ def test_list_context_usage_prefers_active_context_over_disk():
         def load_agent_context(self, *_args, **_kwargs):
             raise AssertionError("active agent gauge must not read disk context")
 
-        def load_transcript_for_agent(self, *_args, **_kwargs):
+        def load_transcript_tail_for_agent(self, *_args, **_kwargs):
             raise AssertionError("active agent gauge must not read transcript")
 
     ff = FlowFile()
@@ -1226,7 +1226,7 @@ def test_inactive_context_usage_reuses_persisted_snapshot_cache():
         def load_agent_context(self, *_args, **_kwargs):
             return stored_messages
 
-        def load_transcript_for_agent(self, *_args, **_kwargs):
+        def load_transcript_tail_for_agent(self, *_args, **_kwargs):
             raise AssertionError("agent context should be used first")
 
         def get_extra_snapshot(self, *_args, **_kwargs):
@@ -1280,7 +1280,7 @@ def test_cli_resumed_context_usage_uses_stored_context_plus_live_delta():
         def load_agent_context(self, *_args, **_kwargs):
             return stored_messages
 
-        def load_transcript_for_agent(self, *_args, **_kwargs):
+        def load_transcript_tail_for_agent(self, *_args, **_kwargs):
             raise AssertionError("stored agent context should be used first")
 
     with patch("tasks.ai.agent_loop.AgentLoopTask._live_instance", fake_exec):

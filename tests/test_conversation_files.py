@@ -12,6 +12,7 @@ Tests cover:
 - i18n keys
 """
 
+from tests._transcript import transcript
 import json
 import tempfile
 import time
@@ -53,13 +54,13 @@ class TestConversationStore(unittest.TestCase):
         store = ConversationStore.instance()
         messages = [{"role": "system", "content": "hi"}]
         store.save("conv1", messages, ttl=60, user_id="test")
-        loaded = store.load("conv1")
+        loaded = transcript(store, "conv1")
         assert loaded[0]["role"] == "system"
         assert loaded[0]["content"] == "hi"
 
     def test_load_missing(self):
         store = ConversationStore.instance()
-        assert store.load("nonexistent") is None
+        assert transcript(store, "nonexistent") is None
 
     def test_patch_message_persists_context_usage_extra(self):
         store = ConversationStore.instance()
@@ -135,7 +136,7 @@ class TestConversationStore(unittest.TestCase):
         store = ConversationStore.instance()
         store.save("conv1", [{"role": "user", "content": "hi"}], user_id="test")
         store.delete("conv1")
-        assert store.load("conv1") is None
+        assert transcript(store, "conv1") is None
 
     def test_generate_id(self):
         store = ConversationStore.instance()

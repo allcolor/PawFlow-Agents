@@ -162,10 +162,11 @@ def test_conversation_title_and_message_search_handlers():
     store.set_extra.assert_called_once_with(
         "conv1", "title", "Release notes", user_id="alice")
 
-    store.load.return_value = [
+    store.readable_by.return_value = True
+    store.iter_display_windows.return_value = iter([(0, [
         {"id": "m1", "role": "user", "content": "Ship the release"},
         {"id": "m2", "role": "assistant", "content": "Tests are green"},
-    ]
+    ])])
     searched = _handle_conv_core(
         None, "search_messages",
         {"conversation_id": "conv1", "query": "release"},

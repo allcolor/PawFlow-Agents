@@ -202,8 +202,19 @@ class AgentPollerMixin(_AgentPollCheckinMixin):
                 agent_inbox.enqueue_item(
                     conversation_id, agent, dict(message),
                     "scheduled_wakeup", "scheduler")
-            notice, newest = agent_inbox.peek_notice(conversation_id, agent)
-            prompt = notice or content
+            # One outstanding notice at a time: while an announced item is
+            # still unread the agent is busy and its next read_inbox returns
+            # everything that arrived since. Re-announcing on every arrival
+            # pasted a notice one line longer per message (20 notices for 20
+            # delegate messages into one busy Agy terminal).
+            notice, newest = agent_inbox.peek_notice(
+                conversation_id, agent, only_new=True)
+            if not notice:
+                logger.info(
+                    "[poller] %s/%s: inbox notice still unread, no re-announce",
+                    conversation_id[:8], agent)
+                return True
+            prompt = notice
         from services.external_agent_runtime_router import route_external_agent_prompt
         _kind, routed = route_external_agent_prompt(
             conversation_id, agent, prompt, message["msg_id"], channel="web")

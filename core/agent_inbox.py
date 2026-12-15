@@ -57,12 +57,14 @@ MAX_READ_CHARS = 100000
 # Turns that may end with unread items before the agent stops being
 # re-triggered and the conversation shows a warning.
 MAX_UNREAD_TURNS = 3
-MAX_NOTICE_ITEMS = 20
+# Detail lines in one notice; beyond them a single "and N more" line. The
+# read returns everything, so the notice only needs to say there is work.
+MAX_NOTICE_ITEMS = 3
 NOTICE_PREFIX = "[PawFlow inbox: ACTION REQUIRED]"
-NOTICE_INSTRUCTIONS = (
-    "STOP. Call read_inbox() NOW, before any other tool call or answer.",
-    "Their content is ONLY available through read_inbox(); do not guess it.",
-)
+# One imperative line: short, but the read stays unmistakably mandatory.
+NOTICE_INSTRUCTION = (
+    "Call read_inbox() NOW, before any other step: the content is only "
+    "there, do not guess it.")
 EMPTY_READ_MESSAGE = (
     "No unread items. Your inbox is fully delivered. "
     "Read it again only when a new inbox notice arrives."
@@ -242,13 +244,16 @@ def build_notice(items: list) -> str:
     if not items:
         return ""
     count = len(items)
-    noun = "item" if count == 1 else "items"
-    lines = [f"{NOTICE_PREFIX} You have {count} unread {noun}:"]
+    if count == 1:
+        # The common case (97% of notices): one header line, one order.
+        return (f"{NOTICE_PREFIX} 1 unread item: {_describe(items[0])}.\n"
+                f"{NOTICE_INSTRUCTION}")
+    lines = [f"{NOTICE_PREFIX} {count} unread items:"]
     for index, item in enumerate(items[:MAX_NOTICE_ITEMS], 1):
         lines.append(f"  {index}. {_describe(item)}")
     if count > MAX_NOTICE_ITEMS:
-        lines.append(f"  ... and {count - MAX_NOTICE_ITEMS} more unread items.")
-    lines.extend(NOTICE_INSTRUCTIONS)
+        lines.append(f"  ... and {count - MAX_NOTICE_ITEMS} more.")
+    lines.append(NOTICE_INSTRUCTION)
     return "\n".join(lines)
 
 

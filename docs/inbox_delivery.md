@@ -49,20 +49,42 @@ for 30 days; the normal transcript retains the visible history.
 A notice uses this fixed imperative form:
 
 ```text
-[PawFlow inbox: ACTION REQUIRED] You have 2 unread items:
-  1. delegate message from GameDev2 (651 chars)
-  2. background result from tool bash (12 KB)
-STOP. Call read_inbox() NOW, before any other tool call or answer.
-Their content is ONLY available through read_inbox(); do not guess it.
+[PawFlow inbox: ACTION REQUIRED] 1 unread item: delegate message from GameDev2 (651 chars).
+Call read_inbox() NOW, before any other step: the content is only there, do not guess it.
 ```
 
+```text
+[PawFlow inbox: ACTION REQUIRED] 5 unread items:
+  1. delegate message from GameDev2 (651 chars)
+  2. background result from tool bash (12 KB)
+  3. delegate reply from GameDev8 (2104 chars)
+  ... and 2 more.
+Call read_inbox() NOW, before any other step: the content is only there, do not guess it.
+```
+
+The single-item form (about 97% of notices on a busy multi-agent
+conversation) is one header line and one order, about 185 characters instead
+of 340: short, but the read stays explicitly mandatory. A notice block that
+the agent fulfilled is replaced by `[PawFlow inbox: DELIVERED]` in its working
+context; the block is recognised by its prefix, item lines and the line that
+orders `read_inbox()`, whatever the wording of the stored notice.
+
 The ingress persists the visible transcript event and stores the inbox item.
-Notices list at most 20 metadata entries and the remaining count, keeping the
-transport small even when many messages await reading.
+Notices list at most 3 metadata entries, then one `... and N more unread
+items.` line: the read returns everything, so the notice only has to say that
+work is waiting, and its size no longer grows with the backlog.
 An active interactive Claude Code or Codex session receives a short notice
 through `send_queued_message`: paste and Enter, without interruption. A burst
 coalesces while an unread notice is outstanding. A failed notice paste does
 not acknowledge delivery; iteration and final-turn checks can retry it.
+A published external MCP agent (`runtime_kind: "external_mcp"`, e.g. Agy)
+follows the same rule: a wake injects a notice into its terminal only when no
+earlier notice is still unread. Arrivals behind an unread notice are not
+re-announced -- the agent is busy, and its next `read_inbox` returns them all.
+A notice whose injection failed is not recorded, so the next wake retries it,
+and a reconnecting client receives the current notice in
+`get_initial_context`. (Re-announcing on every arrival used to paste one
+notice per message into a busy terminal, each one line longer than the last.)
 Other providers receive the same notice at the next provider iteration.
 An idle agent is woken for actionable inbox work. Public conversation activity
 never creates an inbox item, notice or wake for other participants.

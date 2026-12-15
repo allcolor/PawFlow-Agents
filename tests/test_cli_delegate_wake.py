@@ -71,7 +71,7 @@ def test_a_later_own_reply_cannot_move_the_delegate_out_of_the_prompt(delivery):
         [LLMMessage(role="user", content=notice,
                     source={"type": "system", "name": "inbox"}, conversation_id=CID)],
         None, "/w", "/cw", "u", CID, initial_context=False, agent_name=AGENT)
-    assert "STOP. Call read_inbox() NOW" in prompt
+    assert "Call read_inbox() NOW" in prompt
     assert "GD4 DELEGATE CONTENT" not in prompt
     assert "GD4 DELEGATE CONTENT" in agent_inbox.read_inbox(CID, AGENT)
 

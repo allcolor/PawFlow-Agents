@@ -2,16 +2,19 @@
 
 import re
 
-from core.agent_inbox import EMPTY_READ_MESSAGE, NOTICE_INSTRUCTIONS, NOTICE_PREFIX
+from core.agent_inbox import EMPTY_READ_MESSAGE, NOTICE_PREFIX
 
 _DELIVERED_MARKER = "[PawFlow inbox: DELIVERED]"
 
+# A notice block: the prefixed header line, its indented item lines, then the
+# line(s) ordering the read_inbox() call. Matching the order by its call
+# rather than its exact wording also disarms notices already stored in
+# contexts, whatever their wording, so a fulfilled order never re-arms a read.
 _NOTICE_IMPERATIVE = re.compile(
-    rf"^{re.escape(NOTICE_PREFIX)} You have \d+ unread items?:\r?\n"
-    r"(?:  \d+\. [^\r\n]+\r?\n)+"
-    r"(?:  \.\.\. and \d+ more unread items\.\r?\n)?"
-    + r"\r?\n".join(map(re.escape, NOTICE_INSTRUCTIONS))
-    + r"(?=\r?\n|</tool_output>|\Z)",
+    rf"^{re.escape(NOTICE_PREFIX)}[^\r\n]*"
+    r"(?:\r?\n  [^\r\n]*)*"
+    r"(?:\r?\n[^\r\n<]*read_inbox\(\)[^\r\n<]*)+"
+    r"(?=\r?\n|</tool_output>|\Z)",
     re.MULTILINE,
 )
 

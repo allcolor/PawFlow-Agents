@@ -94,11 +94,11 @@ def test_notice_is_imperative_and_never_carries_content(inbox):
     _put("m1", "SECRET-CONTENT " * 10)
     _put("m2", "r" * 12000, kind="background_result", sender="tool bash")
     notice = agent_inbox.take_notice(CID, AGENT)
-    assert notice.startswith("[PawFlow inbox: ACTION REQUIRED] You have 2 unread items:")
+    assert notice.startswith("[PawFlow inbox: ACTION REQUIRED] 2 unread items:")
     assert "1. delegate message from GameDev2 (150 chars)" in notice
     assert "2. background result from tool bash (12 KB)" in notice
-    assert "STOP. Call read_inbox() NOW" in notice
-    assert "ONLY available through read_inbox()" in notice
+    assert "Call read_inbox() NOW" in notice
+    assert "the content is only there, do not guess it" in notice
     assert "SECRET-CONTENT" not in notice
 
 
@@ -530,7 +530,7 @@ def test_cli_inbox_notice_keeps_explicit_deliveries(inbox):
     client = LLMClient("claude-code", config={"api_key": "test"})
     _put("history", "PARTICIPANT CONTENT", kind="delegate_message")
     notice = client._build_catchup_context(CID, AGENT)
-    assert "STOP. Call read_inbox() NOW" in notice
+    assert "Call read_inbox() NOW" in notice
     assert "PARTICIPANT CONTENT" not in notice
     assert "PARTICIPANT CONTENT" in agent_inbox.read_inbox(CID, AGENT)
     assert client._build_catchup_context(CID, AGENT) == ""
@@ -582,9 +582,11 @@ def test_notice_length_is_bounded_when_many_items_are_unread(inbox):
         _put(f"m{index}", "BODY MUST STAY IN TOOL OUTPUT")
     notice = agent_inbox.take_notice(CID, AGENT)
     assert "30 unread items" in notice
-    assert "10 more unread items" in notice
+    # Three detail lines, then one aggregate line.
+    assert "  3. " in notice and "  4. " not in notice
+    assert "... and 27 more." in notice
     assert "BODY MUST STAY" not in notice
-    assert len(notice) < 2000
+    assert len(notice) < 600
     assert agent_inbox.read_inbox(CID, AGENT).count("BODY MUST STAY") == 30
 
 

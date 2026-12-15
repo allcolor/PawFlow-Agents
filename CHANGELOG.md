@@ -6,6 +6,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- The server no longer runs out of memory on very large conversations.
+  PawFlow never loads a whole conversation: contexts, gauges, exports,
+  searches, statistics, forks, rewinds and encryption read bounded pages or
+  stream rows. An agent's initial context is always its compacted context plus
+  the latest messages. Creating a skill in a 13 GB conversation previously
+  exhausted the server's memory.
+- Replies from published MCP agents and external AG-UI agents appear in their
+  named agent block with their metadata, and published MCP replies are no
+  longer shown twice. Other agents now receive these replies prefixed with the
+  agent's name.
+- A busy published MCP agent receives one inbox notice until it reads its
+  inbox, instead of one longer notice for every new message.
+
+### Changed
+
+- Inbox notices are shorter: one line for a single item, at most three listed
+  items otherwise, and still an explicit order to call `read_inbox()`.
+- Forking a conversation is refused while its agents are working.
+- Rebuilding a conversation's shared context keeps the latest messages and
+  leaves older history to the conversation summaries.
+
 ## [1.0.0-beta.341] — 2026-11-27
 
 ### Fixed

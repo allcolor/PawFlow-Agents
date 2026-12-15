@@ -1,3 +1,4 @@
+from tests._transcript import transcript
 import hashlib
 import sys
 import threading
@@ -437,7 +438,7 @@ def test_continuation_for_active_target_is_delivered_once(poller_env):
     assert PendingQueue.for_agent(cid, "assistant").peek_count() == 0
     assert PendingQueue.for_agent(cid, "claude").peek_count() == 0
     from core.conversation_store import ConversationStore
-    persisted = [m for m in ConversationStore.instance().load(cid)
+    persisted = [m for m in transcript(ConversationStore.instance(), cid)
                  if m.get("msg_id") == message["msg_id"]]
     assert len(persisted) == 1
 
@@ -883,7 +884,9 @@ def test_cancel_does_not_report_success_after_reminder_delivery_starts(
     from core.poll_scheduler import PollScheduler
     from core.pending_queue import PendingQueue
 
-    cid = "committed_reminder"
+    # One inbox per mode: an unread notice left by another mode would
+    # (correctly) suppress this mode's announcement.
+    cid = f"committed_reminder_{mode}"
     active = mode.startswith("active")
     external = mode.endswith("external")
     task = _active_task(cid, ["assistant"] if active else [])
@@ -1012,6 +1015,52 @@ def test_external_mcp_nudge_wake_stores_no_item_but_notifies(
     assert "delegate reply from GameDev3" in prompt
     pending_notice = agent_inbox.peek_notice(cid, "assistant", only_new=True)[0]
     assert bool(pending_notice) is (not routed)
+
+
+def test_busy_external_mcp_agent_gets_one_notice_until_it_reads(
+        poller_env, monkeypatch):
+    """Arrivals behind an unread notice are not re-announced.
+
+    A busy Agy terminal received one notice per delegate message, each one
+    line longer than the last (20 notices for 20 messages).
+    """
+    from core import agent_inbox
+    from core.llm_client import stamp_message
+    cid = "external_busy_notice"
+    task = _active_task(cid, [])
+    task._redirect_external_mcp_wake = (
+        AgentPollerMixin._redirect_external_mcp_wake.__get__(task))
+    monkeypatch.setattr("core.conv_agent_config.get_agent_config",
+                        lambda *args: {"runtime_kind": "external_mcp"})
+    route = MagicMock(return_value=("external_mcp", True))
+    monkeypatch.setattr(
+        "services.external_agent_runtime_router.route_external_agent_prompt", route)
+    # The nudge names its agent through active_resources (see the test above).
+    from core.conversation_store import ConversationStore
+    ConversationStore.instance().set_extra(
+        cid, "active_resources", {"agent": "assistant"})
+
+    for index in range(5):
+        agent_inbox.enqueue_item(
+            cid, "assistant",
+            stamp_message({"role": "user", "content": f"msg {index}"}, cid),
+            "delegate_message", "GameDev2")
+        assert task._redirect_external_mcp_wake(
+            cid, ["[delegate_reply] queued result for assistant"])
+
+    assert route.call_count == 1
+    assert "1 unread item:" in route.call_args.args[2]
+    read = agent_inbox.read_inbox(cid, "assistant")
+    assert all(f"msg {index}" in read for index in range(5))
+
+    agent_inbox.enqueue_item(
+        cid, "assistant",
+        stamp_message({"role": "user", "content": "after the read"}, cid),
+        "delegate_message", "GameDev2")
+    assert task._redirect_external_mcp_wake(
+        cid, ["[delegate_reply] queued result for assistant"])
+    assert route.call_count == 2
+    assert "1 unread item:" in route.call_args.args[2]
 
 
 def test_external_mcp_timer_wake_still_stores_its_item(poller_env,

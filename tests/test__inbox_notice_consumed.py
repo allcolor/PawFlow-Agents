@@ -51,6 +51,34 @@ def test_tool_result_and_human_quotes_are_untouched():
     assert quote.content == _NOTICE
 
 
+def test_notice_stays_short_but_orders_the_read():
+    assert len(_NOTICE) < 200
+    assert _NOTICE.count("\n") == 1
+    assert "Call read_inbox() NOW" in _NOTICE
+    assert "do not guess" in _NOTICE
+
+
+def test_a_stored_notice_of_any_wording_is_disarmed():
+    """Contexts still hold notices of the earlier wording; a fulfilled one
+    must not re-arm a read whatever its text."""
+    earlier = ("[PawFlow inbox: ACTION REQUIRED] You have 2 unread items:\n"
+               "  1. delegate message from GameDev2 (651 chars)\n"
+               "  2. background result from tool bash (12 KB)\n"
+               "STOP. Call read_inbox() NOW, before any other tool call or answer.\n"
+               "Their content is ONLY available through read_inbox(); do not guess it.")
+    msg = _message(f"before\n{earlier}\nafter",
+                   source={"type": "system", "name": "inbox"})
+    assert neutralize_notices_in_messages([msg]) == 1
+    assert msg.content == f"before\n{_DELIVERED_MARKER}\nafter"
+
+
+def test_disarm_keeps_a_following_tool_output_tag():
+    msg = _message(f"{_NOTICE}</tool_output>",
+                   source={"type": "system", "name": "inbox"})
+    assert neutralize_notices_in_messages([msg]) == 1
+    assert msg.content == f"{_DELIVERED_MARKER}</tool_output>"
+
+
 @pytest.mark.parametrize("result", [
     "Error: failed",
     "No unread inbox item stale.",

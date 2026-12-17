@@ -53,6 +53,7 @@ HOST_ACTIONS = [
     "open_local_terminal", "write_terminal", "resize_terminal", "close_terminal",
     "start_local_code_server", "exec", "exec_stream", "read_file", "write_file", "http_fetch",
     "claude_auth_login", "codex_auth_login", "gemini_auth_login",
+    "egress_connect",
 ]
 DESKTOP_ACTIONS = [
     "local_desktop_connect", "start_local_desktop", "stop_local_desktop",
@@ -67,7 +68,8 @@ def test_disabled_worker_cannot_dispatch_host_actions(tmp_path, monkeypatch, act
     helper = [relay, relay.members[1]][helper_index]
     helper._host_helper_token = "worker-capability"
     for name in ("_host_terminal_persistent", "_host_start_local_code_server",
-                 "_handle_host_screen_action", "_host_desktop_connect"):
+                 "_handle_host_screen_action", "_host_desktop_connect",
+                 "_host_egress_connect"):
         monkeypatch.setattr(helper, name, lambda *args: pytest.fail("unauthorized dispatch"))
     conn = Connection(helper, action)
     helper._handle_host_helper_conn(conn)
@@ -454,3 +456,54 @@ def test_real_listeners_and_pending_connections_close_between_attempts(tmp_path,
         relay.stop()
         if pending is not None:
             pending.close()
+
+
+def test_host_egress_connect_dispatched_with_allow_local(tmp_path, monkeypatch):
+    relay = make_relay(tmp_path, allow_local=True)
+    relay._host_helper_token = "capability"
+    calls = []
+    monkeypatch.setattr(relay, "_host_egress_connect",
+                        lambda conn, req: calls.append(req))
+    conn = Connection(relay, "egress_connect", host="api.example.com", port=443)
+    relay._handle_host_helper_conn(conn)
+    assert calls == [{"action": "egress_connect", "host": "api.example.com",
+                      "port": 443}]
+
+
+def test_host_egress_connect_refuses_private_target(tmp_path, monkeypatch):
+    relay = make_relay(tmp_path, allow_local=True)
+    relay._host_helper_token = "capability"
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: [
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.168.1.5", 443))])
+    conn = Connection(relay, "egress_connect")
+    relay._host_egress_connect(conn, {"host": "nas.local", "port": 443})
+    assert conn.result()["type"] == "error"
+    assert "public" in conn.result()["error"]
+
+
+def test_host_egress_connect_pipes_bytes(tmp_path, monkeypatch):
+    import threading
+    relay = make_relay(tmp_path, allow_local=True)
+    client, helper_end = socket.socketpair()
+    upstream_near, upstream_far = socket.socketpair()
+    monkeypatch.setattr("pawflow_relay._relay_egress.connect_public",
+                        lambda host, port: upstream_near)
+    worker = threading.Thread(
+        target=relay._host_egress_connect,
+        args=(helper_end, {"host": "api.example.com", "port": 443}), daemon=True)
+    worker.start()
+    try:
+        line = b""
+        while not line.endswith(b"\n"):
+            line += client.recv(1)
+        assert json.loads(line) == {"type": "result", "data": {"ok": True}}
+        client.sendall(b"hello")
+        assert upstream_far.recv(16) == b"hello"
+        upstream_far.sendall(b"world")
+        assert client.recv(16) == b"world"
+        upstream_far.close()
+        worker.join(timeout=5)
+        assert not worker.is_alive()
+    finally:
+        client.close()
+        helper_end.close()

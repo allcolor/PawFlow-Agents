@@ -589,6 +589,32 @@ class LLMConnectionService(BaseService):
                     "runs in the relay container namespace."
                 ),
             },
+            "egress_relay": {
+                "type": "string", "default": "",
+                "description": (
+                    "Route all outbound traffic of this service (API calls, "
+                    "the CLI's inference, OAuth, telemetry and web fetches) "
+                    "through this relay, so it leaves from the relay's "
+                    "machine instead of the PawFlow server. Relay id or an "
+                    "expression such as the conversation's relay. Empty = "
+                    "direct."
+                ),
+            },
+            "egress_relay_local": {
+                "type": "boolean", "default": True,
+                "description": (
+                    "Open egress connections on the relay host (host "
+                    "helper). Disable to open them from the relay container."
+                ),
+            },
+            "egress_fallback": {
+                "type": "boolean", "default": False,
+                "description": (
+                    "When the egress relay cannot open a connection "
+                    "(disconnected, refused), connect directly from the "
+                    "PawFlow server instead of failing the call."
+                ),
+            },
             "default_model": {
                 "type": "string", "default": "",
                 "description": "Default model name",

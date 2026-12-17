@@ -22,6 +22,11 @@ import time
 import uuid
 import zlib
 
+try:  # standalone (/opt/pawflow on path) vs package (tools.egress_connect)
+    from egress_connect import connect_via_egress_proxy as _connect_via_egress_proxy
+except ImportError:
+    from tools.egress_connect import connect_via_egress_proxy as _connect_via_egress_proxy
+
 
 UPSTREAM_HOST = os.environ.get("PAWFLOW_AG_UPSTREAM_HOST", "daily-cloudcode-pa.googleapis.com")
 UPSTREAM_PORT = int(os.environ.get("PAWFLOW_AG_UPSTREAM_PORT", "443"))
@@ -530,10 +535,16 @@ def _connect_upstream(alpn: str) -> ssl.SSLSocket:
     # frames to a client using Go's HTTP/1.x transport.
     upstream_alpn = alpn if alpn in {"h2", "http/1.1"} else "http/1.1"
     ctx.set_alpn_protocols([upstream_alpn])
+    egress_proxy = os.environ.get("PAWFLOW_EGRESS_PROXY", "")
     last_exc = None
-    for ip in _resolve_upstream_ips():
+    # With egress the relay resolves the backend name (docs/LLM_EGRESS_RELAY.md).
+    targets = [UPSTREAM_HOST] if egress_proxy else _resolve_upstream_ips()
+    for ip in targets:
         try:
-            raw = socket.create_connection((ip, UPSTREAM_PORT), timeout=20)
+            if egress_proxy:
+                raw = _connect_via_egress_proxy(egress_proxy, ip, UPSTREAM_PORT)
+            else:
+                raw = socket.create_connection((ip, UPSTREAM_PORT), timeout=20)
             upstream = ctx.wrap_socket(raw, server_hostname=UPSTREAM_HOST)
             upstream.settimeout(None)
             return upstream

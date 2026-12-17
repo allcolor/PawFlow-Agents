@@ -751,12 +751,14 @@ class LLMCliSharedMixin(NativeContextObservationMixin):
         port = parsed.port
         scheme = parsed.scheme
 
-        if scheme == "https":
-            from core.relay_proxy_url import relay_proxy_ssl_context
-            ctx = relay_proxy_ssl_context(base_url)
-            conn = http.client.HTTPSConnection(host, port, timeout=self.timeout, context=ctx)
-        else:
-            conn = http.client.HTTPConnection(host, port, timeout=self.timeout)
+        from core.llm_egress import api_connection
+        from core.relay_proxy_url import relay_proxy_ssl_context
+        # Egress through the user's relay when the service sets one
+        # (docs/LLM_EGRESS_RELAY.md); direct otherwise.
+        conn = api_connection(
+            self, scheme, host, port, timeout=self.timeout,
+            context=(relay_proxy_ssl_context(base_url)
+                     if scheme == "https" else None))
 
         try:
             raw_json = json.dumps(body)

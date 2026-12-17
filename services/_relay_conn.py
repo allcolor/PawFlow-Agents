@@ -697,6 +697,14 @@ class _RelayConnMixin:
             except Exception as e:
                 logger.debug('desktop_audio_close dispatch failed: %s', e,
                              exc_info=True)
+        elif mtype == 'egress_close':
+            try:
+                from services.llm_egress_proxy import dispatch_egress_close
+                dispatch_egress_close(service._service_id,
+                                      msg.get('session_id', ''))
+            except Exception as e:
+                logger.debug('egress_close dispatch failed: %s', e,
+                             exc_info=True)
         elif mtype == 'ping':
             async with send_lock:
                 await _ws_send_frame(
@@ -713,7 +721,7 @@ class _RelayConnMixin:
         """
         from pawflow_relay.binary_channel import (
             CHANNEL_ATTACHMENT, CHANNEL_CODE_SERVER_WS, CHANNEL_DESKTOP_AUDIO,
-            CHANNEL_DESKTOP_WS, CHANNEL_HTTP_CHUNK, decode)
+            CHANNEL_DESKTOP_WS, CHANNEL_EGRESS, CHANNEL_HTTP_CHUNK, decode)
         try:
             channel, opcode, stream_id, payload = decode(frame)
         except ValueError as exc:
@@ -739,6 +747,9 @@ class _RelayConnMixin:
                 service._dispatch_http_response({
                     'request_id': stream_id, 'kind': 'chunk',
                     'data': payload})
+            elif channel == CHANNEL_EGRESS:
+                from services.llm_egress_proxy import dispatch_egress_data
+                dispatch_egress_data(relay_id, stream_id, payload)
         except Exception as exc:
             logger.debug('Binary relay frame dispatch failed (channel %s): %s',
                          channel, exc, exc_info=True)

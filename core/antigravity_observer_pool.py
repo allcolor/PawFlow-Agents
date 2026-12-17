@@ -316,6 +316,8 @@ class AntigravityObserverPool(_AntigravityManualIngestMixin, _AntigravityInputMi
         if not provider:
             return True
         wanted_mode = managed_mcp_observation_mode(provider)
+        if getattr(state, "egress", "") != cls._egress_signature(client):
+            return False
         if wanted_mode == MITM_OBSERVATION_MODE:
             return getattr(state, "observation_mode",
                            MITM_OBSERVATION_MODE) == MITM_OBSERVATION_MODE
@@ -323,6 +325,15 @@ class AntigravityObserverPool(_AntigravityManualIngestMixin, _AntigravityInputMi
                 and getattr(state, "provider", "") == provider
                 and getattr(state, "launch_revision", "")
                 == MANAGED_MCP_LAUNCH_REVISION)
+
+    @staticmethod
+    def _egress_signature(client) -> str:
+        """The client's egress setup; an unresolvable one never matches."""
+        from core.llm_egress import settings_for_client, signature
+        try:
+            return signature(settings_for_client(client))
+        except ValueError:
+            return "<unresolved>"
 
     def _start_new(self, user_id: str, conversation_id: str, agent_name: str,
                    service_id: str, model: str, client=None) -> AntigravityObserverSession:
@@ -352,8 +363,22 @@ class AntigravityObserverPool(_AntigravityManualIngestMixin, _AntigravityInputMi
         if not managed:
             certs = generate_leaf(cert_dir, common_name=ANTIGRAVITY_BACKEND_HOST)
         from core.cli_process_config import shell_cli_environment
-        cli_environment = shell_cli_environment(
+        # Egress through the user's relay (docs/LLM_EGRESS_RELAY.md). In MITM
+        # mode the backend host is the in-container observer proxy: that hop
+        # stays direct and the proxy's own upstream uses CONNECT.
+        from core.llm_egress import (
+            container_proxy_env, proxy_url, settings_for_client, signature)
+        egress = settings_for_client(
             setup_client, user_id=user_id, conversation_id=conversation_id)
+        egress_env = container_proxy_env(
+            user_id, conversation_id, egress,
+            extra_no_proxy=(() if managed else (ANTIGRAVITY_BACKEND_HOST,)))
+        egress_proxy = (proxy_url(user_id, conversation_id, egress,
+                                  for_container=True)
+                        if egress and not managed else "")
+        cli_environment = shell_cli_environment(
+            setup_client, managed=egress_env, user_id=user_id,
+            conversation_id=conversation_id)
         log_dir = Path(workdir) / ".pawflow_ag" / "logs"
         log_dir.mkdir(parents=True, exist_ok=True)
         log_id = uuid.uuid4().hex[:12]
@@ -422,7 +447,8 @@ class AntigravityObserverPool(_AntigravityManualIngestMixin, _AntigravityInputMi
             if not managed:
                 self._install_ca(name, physical_workdir)
                 self._start_proxy(name=name, container_workdir=physical_workdir,
-                                  log_path=log_path, stderr_path=stderr_path, certs=certs)
+                                  log_path=log_path, stderr_path=stderr_path, certs=certs,
+                                  egress_proxy=egress_proxy)
             self._start_agy_tmux(
                 name=name, container_workdir=physical_workdir,
                 cli_environment=cli_environment, hook_env=hook_env)
@@ -444,6 +470,7 @@ class AntigravityObserverPool(_AntigravityManualIngestMixin, _AntigravityInputMi
         state.provider = provider
         state.launch_revision = MANAGED_MCP_LAUNCH_REVISION if managed else ""
         state.session_token = session_token
+        state.egress = signature(egress)
         return state
 
     # Documented Antigravity hook events (https://antigravity.google/docs/hooks):
@@ -652,6 +679,7 @@ class AntigravityObserverPool(_AntigravityManualIngestMixin, _AntigravityInputMi
             runtime_files += [
                 (project_root / "tools" / "ag_observer_proxy.py", "/opt/pawflow/ag_observer_proxy.py"),
                 (project_root / "tools" / "ag_observer_semantics.py", "/opt/pawflow/ag_observer_semantics.py"),
+                (project_root / "tools" / "egress_connect.py", "/opt/pawflow/egress_connect.py"),
             ]
         else:
             # Managed MCP mode mounts the lifecycle hook (client-aware for
@@ -724,8 +752,10 @@ class AntigravityObserverPool(_AntigravityManualIngestMixin, _AntigravityInputMi
             raise RuntimeError(f"Failed to install Antigravity observer CA: {r.stderr[:300]}")
 
     def _start_proxy(self, *, name: str, container_workdir: str, log_path: str,
-                     stderr_path: str = "", certs=None) -> None:
-        ips = self._resolve_upstream_ips()
+                     stderr_path: str = "", certs=None,
+                     egress_proxy: str = "") -> None:
+        # With egress the backend name is resolved by the relay, never here.
+        ips = [] if egress_proxy else self._resolve_upstream_ips()
         container_log = self._container_session_path(log_path)
         container_stderr = self._container_session_path(stderr_path or f"{log_path}.stderr.log")
         if stderr_path:
@@ -743,6 +773,8 @@ class AntigravityObserverPool(_AntigravityManualIngestMixin, _AntigravityInputMi
             "-e", f"PAWFLOW_AG_LEAF_CERT={container_workdir}/.pawflow_ag/certs/{Path(certs.cert_path).name}",
             "-e", f"PAWFLOW_AG_LEAF_KEY={container_workdir}/.pawflow_ag/certs/{Path(certs.key_path).name}",
         ]
+        if egress_proxy:
+            env += ["-e", f"PAWFLOW_EGRESS_PROXY={egress_proxy}"]
         for key in ("PAWFLOW_AG_OBSERVER_LOG_B64", "PAWFLOW_AG_OBSERVER_MAX_B64_BYTES"):
             value = os.environ.get(key)
             if value:

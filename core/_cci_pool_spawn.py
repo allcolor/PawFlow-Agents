@@ -114,6 +114,8 @@ class InteractiveContainer:
     provider: str = "claude-code-interactive"
     observation_mode: str = MITM_OBSERVATION_MODE
     launch_revision: str = ""
+    # core.llm_egress.signature of the service at launch ("" = direct).
+    egress: str = ""
 
 
 
@@ -163,6 +165,8 @@ class _InteractiveContainerSpawnMixin:
         provider = cls._client_provider(client)
         if not provider:
             return True
+        if getattr(state, "egress", "") != cls._egress_signature(client):
+            return False
         wanted_mode = managed_mcp_observation_mode(provider)
         wanted_revision = (MANAGED_MCP_LAUNCH_REVISION
                            if wanted_mode == MANAGED_MCP_OBSERVATION_MODE
@@ -171,6 +175,37 @@ class _InteractiveContainerSpawnMixin:
                 and getattr(state, "observation_mode", MITM_OBSERVATION_MODE)
                 == wanted_mode
                 and getattr(state, "launch_revision", "") == wanted_revision)
+
+    @staticmethod
+    def _egress_signature(client) -> str:
+        """The client's egress setup; an unresolvable one never matches."""
+        from core.llm_egress import settings_for_client, signature
+        try:
+            return signature(settings_for_client(client))
+        except ValueError:
+            return "<unresolved>"
+
+    @staticmethod
+    def _egress_launch(client, user_id: str, conversation_id: str, *,
+                       mitm_hosts=()) -> tuple:
+        """(signature, CLI proxy env, MITM upstream proxy URL) for a launch.
+
+        LLM egress through the user's relay: the CLI's whole traffic and the
+        MITM's upstream go through PawFlow's CONNECT proxy. ``mitm_hosts``
+        are vendor hosts mapped to the in-container MITM: that hop must stay
+        direct, and only a MITM session has them. Fixed at launch;
+        ``_session_compatible`` recreates the session when it changes.
+        """
+        from core.llm_egress import (
+            container_proxy_env, proxy_url, settings_for_client, signature)
+        egress = settings_for_client(
+            client, user_id=user_id, conversation_id=conversation_id)
+        env = container_proxy_env(user_id, conversation_id, egress,
+                                  extra_no_proxy=mitm_hosts)
+        upstream_proxy = (proxy_url(user_id, conversation_id, egress,
+                                    for_container=True)
+                          if egress and mitm_hosts else "")
+        return signature(egress), env, upstream_proxy
 
     @staticmethod
     def _anthropic_base_url(client) -> str:
@@ -249,9 +284,14 @@ class _InteractiveContainerSpawnMixin:
             (upstream_host, upstream_port, upstream_scheme,
              anthropic_base_url, listen_port) = self._anthropic_endpoint(client)
         anthropic_api_key = self._anthropic_api_key(client)
+        egress_sig, egress_env, egress_proxy = self._egress_launch(
+            client, user_id, conversation_id,
+            mitm_hosts=(() if managed
+                        else (upstream_host, "api.anthropic.com")))
         from core.cli_process_config import shell_cli_environment
         cli_environment = shell_cli_environment(
-            client, user_id=user_id, conversation_id=conversation_id)
+            client, managed=egress_env, user_id=user_id,
+            conversation_id=conversation_id)
         if not managed:
             generate_leaf(
                 cert_dir,
@@ -295,6 +335,7 @@ class _InteractiveContainerSpawnMixin:
             provider=provider,
             observation_mode=observation_mode,
             launch_revision=MANAGED_MCP_LAUNCH_REVISION if managed else "",
+            egress=egress_sig,
         )
 
         try:
@@ -313,6 +354,7 @@ class _InteractiveContainerSpawnMixin:
                     upstream_port=upstream_port,
                     upstream_scheme=upstream_scheme,
                     listen_port=listen_port,
+                    egress_proxy=egress_proxy,
                 )
                 state.proxy_started = True
             self._start_claude_tmux(
@@ -343,7 +385,7 @@ class _InteractiveContainerSpawnMixin:
     # what a negative launch test can prove.
     _INTERCEPTION_RUNTIME_FILES = (
         "cc_interactive_proxy.py", "cc_interactive_observers.py",
-        "cc_interactive_ws.py",
+        "cc_interactive_ws.py", "egress_connect.py",
     )
 
     def _spawn_container(self, *, user_id: str = "", conversation_id: str = "",
@@ -359,6 +401,7 @@ class _InteractiveContainerSpawnMixin:
             (project_root / "core" / "tool_json.py", "/opt/pawflow/tool_json.py"),
             (project_root / "tools" / "cc_interactive_filters.py", "/opt/pawflow/cc_interactive_filters.py"),
             (project_root / "tools" / "cc_interactive_proxy.py", "/opt/pawflow/cc_interactive_proxy.py"),
+            (project_root / "tools" / "egress_connect.py", "/opt/pawflow/egress_connect.py"),
             (project_root / "tools" / "cc_interactive_common.py", "/opt/pawflow/cc_interactive_common.py"),
             (project_root / "tools" / "cc_interactive_observers.py", "/opt/pawflow/cc_interactive_observers.py"),
             (project_root / "tools" / "cc_interactive_ws.py", "/opt/pawflow/cc_interactive_ws.py"),
@@ -452,8 +495,10 @@ class _InteractiveContainerSpawnMixin:
                      session_token: str, event_url: str, event_token: str,
                      internal_token: str, upstream_host: str = "api.anthropic.com",
                      upstream_port: int = 443, upstream_scheme: str = "https",
-                     listen_port: int = 443) -> None:
-        ips = self._resolve_upstream_ips(upstream_host, upstream_port)
+                     listen_port: int = 443, egress_proxy: str = "") -> None:
+        # With egress the upstream name is resolved by the relay, never here.
+        ips = ([] if egress_proxy
+               else self._resolve_upstream_ips(upstream_host, upstream_port))
         upstream_scheme = "http" if str(upstream_scheme).lower() in {"http", "ws"} else "https"
         env = [
             "-e", f"PAWFLOW_CCI_SESSION_TOKEN={session_token}",
@@ -469,6 +514,8 @@ class _InteractiveContainerSpawnMixin:
             "-e", f"PAWFLOW_CCI_LEAF_KEY={container_workdir}/.pawflow_cci/certs/api-anthropic.key",
             "-e", f"PAWFLOW_CCI_PROXY_LOG={CCI_PROXY_LOG}",
         ]
+        if egress_proxy:
+            env += ["-e", f"PAWFLOW_EGRESS_PROXY={egress_proxy}"]
         for key in (
             "PAWFLOW_CCI_PROXY_WIRE_LOG",
             "PAWFLOW_CCI_PROXY_WIRE_LOG_ALL",

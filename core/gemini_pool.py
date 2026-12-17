@@ -474,7 +474,8 @@ class GeminiPool:
                 if exec_args[_i] == "-e":
                     _kv = exec_args[_i + 1]
                     _k, _, _v = _kv.partition("=")
-                    if _k.lower() in ("anthropic_api_key", "api_key"):
+                    if _k.lower() in ("anthropic_api_key", "api_key",
+                                      "https_proxy", "http_proxy"):
                         _v = f"<{len(_v)} chars redacted>"
                     elif len(_v) > 80:
                         _v = _v[:77] + "..."

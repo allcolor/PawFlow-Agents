@@ -132,11 +132,18 @@ class LLMAnthropicMixin:
         port = parsed.port
         full_path = (parsed.path.rstrip("/") + "/v1/messages").replace("//", "/")
 
-        if parsed.scheme == "https":
-            ctx = ssl.create_default_context()
-            conn = http.client.HTTPSConnection(host, port, timeout=self.timeout, context=ctx)
-        else:
-            conn = http.client.HTTPConnection(host, port, timeout=self.timeout)
+        ctx = ssl.create_default_context() if parsed.scheme == "https" else None
+
+        def _connect():
+            # Egress through the user's relay when the service sets one
+            # (docs/LLM_EGRESS_RELAY.md); direct otherwise.
+            from core.llm_egress import api_connection
+            return api_connection(
+                self, parsed.scheme, host, port, timeout=self.timeout,
+                context=ctx, user_id=call_user_id or "",
+                conversation_id=call_conversation_id or "")
+
+        conn = _connect()
 
         try:
             self._active_http_conn = conn
@@ -170,10 +177,7 @@ class LLMAnthropicMixin:
                         "retrying once without thinking",
                         (call_conversation_id or "-")[:8], model)
                     conn.close()
-                    if parsed.scheme == "https":
-                        conn = http.client.HTTPSConnection(host, port, timeout=self.timeout, context=ctx)
-                    else:
-                        conn = http.client.HTTPConnection(host, port, timeout=self.timeout)
+                    conn = _connect()
                     self._active_http_conn = conn
                     body.pop("thinking", None)
                     body["temperature"] = temperature

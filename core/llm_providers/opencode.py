@@ -232,9 +232,17 @@ class LLMOpenCodeMixin:
                 self._opencode_live_lock = threading.RLock()
         return self._opencode_live_sessions, self._opencode_live_lock
 
-    @staticmethod
-    def _opencode_revision(config, model):
-        return scope_digest((config, model, OpenCodePool.image(), OpenCodePool.binary()))
+    def _opencode_revision(self, config, model):
+        # The egress setup (docs/LLM_EGRESS_RELAY.md) is fixed in the
+        # runtime's environment: a change must start a new runtime.
+        from core.llm_egress import settings_for_client, signature
+        try:
+            egress = signature(settings_for_client(self))
+        except ValueError:
+            egress = "<unresolved>"
+        parts = (config, model, OpenCodePool.image(), OpenCodePool.binary())
+        # Unchanged digest without egress: stored sessions stay addressable.
+        return scope_digest((*parts, egress) if egress else parts)
 
     def _opencode_has_live_session(self, service_id, user_id, conversation_id, agent_name):
         sessions, lock = self._opencode_shared_state()
@@ -266,6 +274,11 @@ class LLMOpenCodeMixin:
             revoke_token(live.internal_token)
             live.internal_token = ""  # nosec B105 - revoke and clear runtime token.
         env = dict(config["env"])
+        # Egress through the user's relay (docs/LLM_EGRESS_RELAY.md).
+        from core.llm_egress import client_proxy_env
+        env.update(client_proxy_env(
+            self, for_container=True, user_id=scope[0],
+            conversation_id=scope[1]))
         runtime_config = {
             "autoupdate": False, "share": "disabled",
             "compaction": {"auto": False, "prune": False},

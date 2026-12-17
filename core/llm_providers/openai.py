@@ -210,12 +210,19 @@ class LLMOpenaiMixin:
             base_url, self._openai_endpoint_path(base_url, model))
         safe_base_url = re.sub(r"(/relay-proxy/[^/]+/)[^/]+/", r"\1<token>/", base_url or "")
 
-        if parsed.scheme == "https":
-            from core.relay_proxy_url import relay_proxy_ssl_context
-            ctx = relay_proxy_ssl_context(base_url)
-            conn = http.client.HTTPSConnection(host, port, timeout=self.timeout, context=ctx)
-        else:
-            conn = http.client.HTTPConnection(host, port, timeout=self.timeout)
+        from core.relay_proxy_url import relay_proxy_ssl_context
+        ctx = relay_proxy_ssl_context(base_url) if parsed.scheme == "https" else None
+
+        def _connect():
+            # Egress through the user's relay when the service sets one
+            # (docs/LLM_EGRESS_RELAY.md); direct otherwise.
+            from core.llm_egress import api_connection
+            return api_connection(
+                self, parsed.scheme, host, port, timeout=self.timeout,
+                context=ctx, user_id=call_user_id or "",
+                conversation_id=call_conversation_id or "")
+
+        conn = _connect()
 
         try:
             self._active_http_conn = conn
@@ -247,10 +254,7 @@ class LLMOpenaiMixin:
                     logger.warning(
                         "OpenAI-compatible endpoint rejected image input; retrying without native vision blocks")
                     conn.close()
-                    if parsed.scheme == "https":
-                        conn = http.client.HTTPSConnection(host, port, timeout=self.timeout, context=ctx)
-                    else:
-                        conn = http.client.HTTPConnection(host, port, timeout=self.timeout)
+                    conn = _connect()
                     self._active_http_conn = conn
                     body["messages"] = self._build_openai_messages(
                         messages,
@@ -283,10 +287,7 @@ class LLMOpenaiMixin:
                         "reasoning_content")
                     _REASONING_ECHO_ENDPOINTS.add(self._reasoning_echo_key(model))
                     conn.close()
-                    if parsed.scheme == "https":
-                        conn = http.client.HTTPSConnection(host, port, timeout=self.timeout, context=ctx)
-                    else:
-                        conn = http.client.HTTPConnection(host, port, timeout=self.timeout)
+                    conn = _connect()
                     self._active_http_conn = conn
                     body["messages"] = self._build_openai_messages(
                         messages,

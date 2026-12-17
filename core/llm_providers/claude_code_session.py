@@ -199,14 +199,16 @@ class ClaudeCodeSessionMixin:
         return True
 
     @staticmethod
-    def _refresh_oauth_token(refresh_token: str) -> dict:
+    def _refresh_oauth_token(refresh_token: str, egress_proxy: str = "") -> dict:
         """Refresh OAuth token via Anthropic's platform endpoint.
+
+        ``egress_proxy``: the service's egress proxy (docs/LLM_EGRESS_RELAY.md),
+        so the refresh leaves from the same machine as the CLI traffic.
 
         Returns {"access_token": ..., "refresh_token": ..., "expires_at": ... (ms)}
         """
-        import http.client
-        import ssl
         import time
+        from core.llm_egress import https_connection
         from core.llm_http_headers import pawflow_user_agent
 
         body = json.dumps({
@@ -215,9 +217,8 @@ class ClaudeCodeSessionMixin:
             "client_id": "9d1c250a-e61b-44d9-88ed-5944d1962f5e",
         }).encode("utf-8")
 
-        ctx = ssl.create_default_context()
-        conn = http.client.HTTPSConnection("platform.claude.com", 443,
-                                           context=ctx, timeout=15)
+        conn = https_connection("platform.claude.com", 443,
+                                egress_proxy=egress_proxy, timeout=15)
         try:
             conn.request("POST", "/v1/oauth/token", body=body, headers={
                 "Content-Type": "application/json",
@@ -295,7 +296,10 @@ class ClaudeCodeSessionMixin:
                         "refresh_token": slot.get("refresh_token", ""),
                         "expires_at": slot.get("expires_at", 0),
                     }
-            tokens = self._refresh_oauth_token(refresh_token)
+            from core.llm_egress import refresh_egress_kwargs
+            tokens = self._refresh_oauth_token(
+                refresh_token, **refresh_egress_kwargs(
+                    service_id, user_id=user_id, conversation_id=conv_id))
             _persist_tokens_to_service(
                 tokens["access_token"], tokens.get("refresh_token", refresh_token),
                 int(tokens["expires_at"]), service_id=service_id,

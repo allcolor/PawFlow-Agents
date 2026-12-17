@@ -53,6 +53,11 @@ from pawflow_relay._relay_actions import (
     script_hash as _act_script_hash,
     update_scripts as _act_update_scripts,
 )
+from pawflow_relay._relay_egress import (
+    egress_open as _eg_open,
+    egress_send as _eg_send,
+    egress_close as _eg_close,
+)
 from pawflow_relay import service_tunnels as _service_tunnels
 from pawflow_relay import scratchdir as _scratchdir
 from pawflow_relay import website_browser as _website_browser
@@ -230,6 +235,22 @@ def _h_stop_code_server(ctx, msg, on_output=None):
     return _cs_stop(ctx.state)
 
 
+def _h_egress_open(ctx, msg, on_output=None):
+    def _eg_frame(_frame, _opcode=0x01):
+        with ctx.send_lock:
+            ctx.ws_frame_send(ctx.ws_sock_ref[0], _frame, _opcode)
+    return _eg_open(ctx.state, msg, _eg_frame,
+                    allow_local=ctx.allow_local, allow_exec=ctx.allow_exec)
+
+
+def _h_egress_send(ctx, msg, on_output=None):
+    return _eg_send(ctx.state, msg)
+
+
+def _h_egress_close(ctx, msg, on_output=None):
+    return _eg_close(ctx.state, msg)
+
+
 def _h_start_desktop(ctx, msg, on_output=None):
     if not ctx.allow_exec:
         return _EXEC_DENIED
@@ -351,6 +372,9 @@ _DISPATCH = {
     "cs_ws_send": _h_cs_ws_send,
     "cs_ws_close": _h_cs_ws_close,
     "stop_code_server": _h_stop_code_server,
+    "egress_open": _h_egress_open,
+    "egress_send": _h_egress_send,
+    "egress_close": _h_egress_close,
     "start_desktop": _h_start_desktop,
     "stop_desktop": _h_stop_desktop,
     "desktop_status": _h_desktop_status,

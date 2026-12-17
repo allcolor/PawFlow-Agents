@@ -271,6 +271,25 @@ class LLMCredentialOAuthProviderService(BaseService):
                     "recovers tokens the client writes back."
                 ),
             },
+            "egress_relay": {
+                "type": "string", "required": False, "default": "",
+                "description": (
+                    "Relay through which PawFlow refreshes this pool's tokens "
+                    "(docs/LLM_EGRESS_RELAY.md). Empty = direct. A refresh "
+                    "started for an LLM service uses that service's egress."
+                ),
+            },
+            "egress_relay_local": {
+                "type": "boolean", "required": False, "default": True,
+                "description": "Refresh from the relay host (false: relay container).",
+            },
+            "egress_fallback": {
+                "type": "boolean", "required": False, "default": False,
+                "description": (
+                    "Refresh directly from the PawFlow server when the relay "
+                    "cannot open the connection."
+                ),
+            },
             "identity_provider": {
                 "type": "select",
                 "default": "",

@@ -167,15 +167,15 @@ def _validate_oauth_token(access_token: str, refresh_token: str,
     return _exp_s > time.time()
 
 
-def refresh_oauth_token(refresh_token: str) -> dict:
+def refresh_oauth_token(refresh_token: str, egress_proxy: str = "") -> dict:
     """Refresh OAuth access token via Google's OAuth2 token endpoint.
 
     Google's response uses 'expires_in' (seconds). Returns expires_at in
     milliseconds for parity with Claude/Codex pool storage.
+    ``egress_proxy``: the service's egress proxy (docs/LLM_EGRESS_RELAY.md).
     """
-    import http.client
-    import ssl
     import urllib.parse
+    from core.llm_egress import https_connection
     from core.llm_http_headers import pawflow_user_agent
 
     body = urllib.parse.urlencode({
@@ -184,9 +184,8 @@ def refresh_oauth_token(refresh_token: str) -> dict:
         "client_id": _GEMINI_CLIENT_ID,
         "client_secret": _GEMINI_CLIENT_SECRET,
     }).encode("utf-8")
-    ctx = ssl.create_default_context()
-    conn = http.client.HTTPSConnection(
-        _GEMINI_TOKEN_ENDPOINT_HOST, 443, context=ctx, timeout=15)
+    conn = https_connection(
+        _GEMINI_TOKEN_ENDPOINT_HOST, 443, egress_proxy=egress_proxy, timeout=15)
     try:
         conn.request("POST", _GEMINI_TOKEN_ENDPOINT_PATH, body=body, headers={
             "Content-Type": "application/x-www-form-urlencoded",
@@ -497,7 +496,10 @@ class GeminiSessionMixin:
                         "expires_at": slot.get("expires_at", 0),
                         "account": slot.get("account", ""),
                     }
-            return refresh_oauth_token(refresh_token)
+            from core.llm_egress import refresh_egress_kwargs
+            return refresh_oauth_token(
+                refresh_token, **refresh_egress_kwargs(
+                    service_id, user_id=user_id, conversation_id=conv_id))
 
     def _gemini_get_session_workdir(self, conversation_id: str,
                               agent_name: str = "",

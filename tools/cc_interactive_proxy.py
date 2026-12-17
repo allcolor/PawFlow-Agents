@@ -32,6 +32,10 @@ try:  # standalone (/opt/pawflow on path) vs package (tools.cc_interactive_obser
 except ImportError:
     from tools.cc_interactive_observers import (  # noqa: F401
         SSEObserver, _emit_observed_tool_blocks, HTTPRequestObserver, ChunkedBodyObserver, DecodingObserver, HTTPResponseObserver, JSONResponseObserver, _NullObserver)
+try:  # standalone (/opt/pawflow on path) vs package (tools.egress_connect)
+    from egress_connect import connect_via_egress_proxy as _connect_via_egress_proxy
+except ImportError:
+    from tools.egress_connect import connect_via_egress_proxy as _connect_via_egress_proxy
 
 
 class WireLogger:
@@ -98,14 +102,22 @@ class WireLogger:
 
 
 def _connect_upstream():
-    ips = [ip.strip() for ip in os.environ.get("PAWFLOW_ANTHROPIC_UPSTREAM_IPS", "").split(",") if ip.strip()]
-    if not ips:
-        infos = socket.getaddrinfo(UPSTREAM_HOST, UPSTREAM_PORT, type=socket.SOCK_STREAM)
-        ips = [info[4][0] for info in infos]
+    egress_proxy = os.environ.get("PAWFLOW_EGRESS_PROXY", "")
+    if egress_proxy:
+        # The relay resolves the vendor name; no local DNS, no IP list.
+        targets = [UPSTREAM_HOST]
+    else:
+        targets = [ip.strip() for ip in os.environ.get("PAWFLOW_ANTHROPIC_UPSTREAM_IPS", "").split(",") if ip.strip()]
+        if not targets:
+            infos = socket.getaddrinfo(UPSTREAM_HOST, UPSTREAM_PORT, type=socket.SOCK_STREAM)
+            targets = [info[4][0] for info in infos]
     last = None
-    for ip in ips:
+    for ip in targets:
         try:
-            raw = socket.create_connection((ip, UPSTREAM_PORT), timeout=10)
+            if egress_proxy:
+                raw = _connect_via_egress_proxy(egress_proxy, ip, UPSTREAM_PORT)
+            else:
+                raw = socket.create_connection((ip, UPSTREAM_PORT), timeout=10)
             raw.settimeout(None)
             # Disable Nagle: SSE flows token-by-token in small writes, and
             # Nagle + delayed-ACK would coalesce them into bursts, making the

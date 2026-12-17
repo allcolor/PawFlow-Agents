@@ -125,6 +125,11 @@ class LLMCodexAppServerMixin(
             _managed["OPENAI_BASE_URL"] = _env["OPENAI_BASE_URL"]
         if _env.get("NODE_TLS_REJECT_UNAUTHORIZED"):
             _managed["NODE_TLS_REJECT_UNAUTHORIZED"] = _env["NODE_TLS_REJECT_UNAUTHORIZED"]
+        # Egress through the user's relay (docs/LLM_EGRESS_RELAY.md).
+        from core.llm_egress import client_proxy_env
+        _managed.update(client_proxy_env(
+            self, for_container=True, user_id=user_id,
+            conversation_id=conversation_id))
         _extra = merge_cli_environment(
             self, _managed, user_id, conversation_id)
         proc = pool.exec_codex(

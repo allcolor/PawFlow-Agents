@@ -172,6 +172,19 @@ class _HTTPServerWithRegistry(ThreadingMixIn, HTTPServer):
             if len(parts) < 2:
                 return False
             method, path = parts[0], parts[1].split('?', 1)[0]
+            # LLM egress proxy requests (CONNECT / absolute-form) are plain
+            # HTTP by protocol; private sources only, token checked by
+            # services.llm_egress_proxy.
+            from services.llm_egress_proxy import is_proxy_request
+            if is_proxy_request(data):
+                from core.relay_proxy_auth import is_private_ip
+                if not is_private_ip(client_address[0] if client_address else ""):
+                    return False
+                try:
+                    sock.settimeout(None)
+                except Exception:
+                    logger.debug("Ignored exception", exc_info=True)
+                return True
             _match = self._route_registry.match(method, path)
             if not _match:
                 return False
@@ -389,6 +402,16 @@ class _HTTPServerWithRegistry(ThreadingMixIn, HTTPServer):
                 return
         except Exception:
             logger.debug("Ignored exception", exc_info=True)
+
+        from services.llm_egress_proxy import (
+            handle_proxy_connection, is_proxy_request)
+        if is_proxy_request(data):
+            # A tunnel lives as long as the CLI's connection: long pool.
+            if not self.transfer_current_dispatch_to_long_lived(
+                    "llm-egress", request):
+                return
+            handle_proxy_connection(request, client_address, data)
+            return
 
         if b"Upgrade: websocket" in data or b"upgrade: websocket" in data:
             # WS — handle directly on raw socket.

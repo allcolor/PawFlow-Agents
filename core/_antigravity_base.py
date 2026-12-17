@@ -55,6 +55,8 @@ class AntigravityObserverSession:
     provider: str = "antigravity-interactive"
     observation_mode: str = "mitm"
     launch_revision: str = ""
+    # core.llm_egress.signature of the service at launch ("" = direct).
+    egress: str = ""
     in_flight: int = 0
 
     @property

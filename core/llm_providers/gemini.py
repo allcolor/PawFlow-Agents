@@ -592,6 +592,11 @@ class LLMGeminiMixin(_GeminiStreamMixin, _GeminiAcpProtocolMixin, GeminiSessionM
         ):
             if env.get(key):
                 managed[key] = env[key]
+        # Egress through the user's relay (docs/LLM_EGRESS_RELAY.md).
+        from core.llm_egress import client_proxy_env
+        managed.update(client_proxy_env(
+            self, for_container=True, user_id=user_id,
+            conversation_id=conversation_id))
         extra = merge_cli_environment(
             self, managed, user_id, conversation_id)
         proc = pool.exec_gemini(

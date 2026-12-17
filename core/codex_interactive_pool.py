@@ -204,9 +204,15 @@ class _CodexInteractiveSpawnMixin(_InteractiveContainerSpawnMixin):
         else:
             (upstream_host, upstream_port, upstream_scheme, codex_base_url,
              listen_port) = self._codex_endpoint(client)
+        # Egress through the user's relay (docs/LLM_EGRESS_RELAY.md); the
+        # vendor host is the in-container MITM in MITM mode.
+        egress_sig, egress_env, egress_proxy = self._egress_launch(
+            client, user_id, conversation_id,
+            mitm_hosts=(() if managed else (upstream_host,)))
         from core.cli_process_config import shell_cli_environment
         cli_environment = shell_cli_environment(
-            client, user_id=user_id, conversation_id=conversation_id)
+            client, managed=egress_env, user_id=user_id,
+            conversation_id=conversation_id)
         cert_dir = Path(workdir) / ".pawflow_cci" / "certs"
         if not managed:
             generate_leaf(cert_dir, common_name=upstream_host)
@@ -241,7 +247,8 @@ class _CodexInteractiveSpawnMixin(_InteractiveContainerSpawnMixin):
             svc_pool_idx=selected_pool_index, user_id=user_id,
             conv_id=conversation_id, provider=provider,
             observation_mode=observation_mode,
-            launch_revision=MANAGED_MCP_LAUNCH_REVISION if managed else "")
+            launch_revision=MANAGED_MCP_LAUNCH_REVISION if managed else "",
+            egress=egress_sig)
         try:
             self._write_codex_hooks(workdir)
             if not managed:
@@ -251,7 +258,8 @@ class _CodexInteractiveSpawnMixin(_InteractiveContainerSpawnMixin):
                     session_token=session_token, event_url=event_url,
                     event_token=event_token, internal_token=internal_token,
                     upstream_host=upstream_host, upstream_port=upstream_port,
-                    upstream_scheme=upstream_scheme, listen_port=listen_port)
+                    upstream_scheme=upstream_scheme, listen_port=listen_port,
+                    egress_proxy=egress_proxy)
                 state.proxy_started = True
             self._start_codex_tmux(
                 name=name, container_workdir=physical_workdir, model=model,

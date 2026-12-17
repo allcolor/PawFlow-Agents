@@ -32,7 +32,8 @@ from pawflow_relay.proc_registry import kill_inflight_proc
 from pawflow_relay._relay_session import close_frame_info
 from pawflow_relay.binary_channel import (
     CHANNEL_ATTACHMENT, CHANNEL_CODE_SERVER_WS, CHANNEL_DESKTOP_WS,
-    CHANNEL_HTTP_CHUNK, AttachmentAssembler, decode as _decode_binary,
+    CHANNEL_EGRESS, CHANNEL_HTTP_CHUNK, AttachmentAssembler,
+    decode as _decode_binary,
     encode as _encode_binary, pack_message)
 from pawflow_relay.command_ledger import LEDGER, RUN, RUNNING
 
@@ -52,6 +53,8 @@ _INTERACTIVE_ACTIONS = frozenset({
     "start_code_server", "stop_code_server",
     "cs_ws_open", "desktop_ws_open", "novnc_asset",
     "website_browser_start", "website_browser_stop",
+    # An LLM call waits on it; a TCP connect must not queue behind tools.
+    "egress_open",
 })
 
 #: Terminal I/O keeps its order: two keystrokes arriving close together, or the
@@ -70,7 +73,12 @@ _TERMINAL_IO_ACTIONS = frozenset({
 #: to keep their wire order, which meant one viewer on a full socket buffer -- a
 #: paused browser, a slow link -- stalled every other command of the relay.
 _STREAM_IO_ACTIONS = frozenset({
-    "cs_ws_send", "cs_ws_close", "desktop_ws_send", "desktop_ws_close"})
+    "cs_ws_send", "cs_ws_close", "desktop_ws_send", "desktop_ws_close",
+    "egress_close"})
+
+#: Stream closes that retire their stream's FIFO once it has drained.
+_STREAM_CLOSE_ACTIONS = frozenset({
+    "cs_ws_close", "desktop_ws_close", "egress_close"})
 
 #: Log threshold for a command that had to wait for a worker. It is a diagnostic,
 #: not a limit: nothing is cancelled or refused when it is crossed.
@@ -274,6 +282,9 @@ class ConnSession:
         elif channel == CHANNEL_CODE_SERVER_WS:
             msg = {"action": "cs_ws_send", "session_id": stream_id,
                    "frame": payload}
+        elif channel == CHANNEL_EGRESS:
+            msg = {"action": "egress_send", "session_id": stream_id,
+                   "payload": payload}
         else:
             sys.stderr.write(
                 f"[FSRelay] dropped binary frame: channel {channel} is not "
@@ -431,7 +442,7 @@ class ConnSession:
             _stream_id = str(msg.get("session_id") or "")
             self._stream_io_queue(_stream_id).put(
                 (msg, request_id, self.sock, self.ws_frame_send))
-            if msg.get("action") in ("cs_ws_close", "desktop_ws_close"):
+            if msg.get("action") in _STREAM_CLOSE_ACTIONS:
                 self._retire_stream_io_queue(_stream_id)
             return
         with self.inflight_lock:

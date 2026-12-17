@@ -340,7 +340,10 @@ class CodexSessionMixin:
                         "id_token": slot.get("id_token", ""),
                         "account": slot.get("account", ""),
                     }
-            return refresh_oauth_token(refresh_token)
+            from core.llm_egress import refresh_egress_kwargs
+            return refresh_oauth_token(
+                refresh_token, **refresh_egress_kwargs(
+                    service_id, user_id=user_id, conversation_id=conv_id))
 
     def _codex_get_session_workdir(self, conversation_id: str,
                               agent_name: str = "",

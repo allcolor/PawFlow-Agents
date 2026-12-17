@@ -383,14 +383,17 @@ class LLMOpenaiResponsesMixin:
         full_path = _request_path(base_url, self._responses_endpoint_path(base_url))
         safe_base_url = re.sub(r"(/relay-proxy/[^/]+/)[^/]+/", r"\1<token>/", base_url or "")
 
-        if parsed.scheme == "https":
-            from core.relay_proxy_url import relay_proxy_ssl_context
-            ctx = relay_proxy_ssl_context(base_url)
-            conn = http.client.HTTPSConnection(
-                parsed.hostname, parsed.port, timeout=self.timeout, context=ctx)
-        else:
-            conn = http.client.HTTPConnection(
-                parsed.hostname, parsed.port, timeout=self.timeout)
+        from core.llm_egress import api_connection
+        from core.relay_proxy_url import relay_proxy_ssl_context
+        # Egress through the user's relay when the service sets one
+        # (docs/LLM_EGRESS_RELAY.md); direct otherwise.
+        conn = api_connection(
+            self, parsed.scheme, parsed.hostname, parsed.port,
+            timeout=self.timeout,
+            context=(relay_proxy_ssl_context(base_url)
+                     if parsed.scheme == "https" else None),
+            user_id=call_user_id or "",
+            conversation_id=call_conversation_id or "")
 
         try:
             self._active_http_conn = conn

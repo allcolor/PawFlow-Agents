@@ -200,6 +200,22 @@ class LLMAcpMixin:
     def _acp_config(self) -> dict[str, Any]:
         return validate_acp_config(self._config_ref)
 
+    def _acp_with_egress(self, config: Mapping[str, Any], user_id: str,
+                         conversation_id: str) -> Mapping[str, Any]:
+        """Add the egress proxy environment (docs/LLM_EGRESS_RELAY.md).
+
+        The generic ``acp`` command runs on the PawFlow host (loopback
+        proxy); the other ACP providers run in containers. The env is part of
+        the process signature, so an egress change starts a new process.
+        """
+        from core.llm_egress import client_proxy_env
+        env = client_proxy_env(
+            self, for_container=getattr(self, "provider", "") != "acp",
+            user_id=user_id, conversation_id=conversation_id)
+        if not env:
+            return config
+        return {**config, "env": {**config["env"], **env}}
+
     def _acp_shared_state(
         self,
     ) -> tuple[dict[tuple[str, str, str, str], _AcpLiveSession], threading.RLock]:
@@ -1147,6 +1163,7 @@ class LLMAcpMixin:
         config = self._acp_config()
         user_id = str(call_user_id or "")
         conversation_id = str(call_conversation_id or "")
+        config = self._acp_with_egress(config, user_id, conversation_id)
         agent_name = str(call_agent_name or "")
         event_cid = str(call_event_cid or conversation_id)
         ephemeral = bool(call_ephemeral_stream)

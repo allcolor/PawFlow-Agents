@@ -58,14 +58,14 @@ def _validate_oauth_token(access_token: str, refresh_token: str,
     return _exp_s > time.time()
 
 
-def refresh_oauth_token(refresh_token: str) -> dict:
+def refresh_oauth_token(refresh_token: str, egress_proxy: str = "") -> dict:
     """Refresh OAuth access token via OpenAI's Auth0 token endpoint.
 
+    ``egress_proxy``: the service's egress proxy (docs/LLM_EGRESS_RELAY.md).
     Returns {"access_token": ..., "refresh_token": ..., "expires_at": ... (ms)}.
     Raises RuntimeError on any non-200 response or empty token.
     """
-    import http.client
-    import ssl
+    from core.llm_egress import https_connection
     from core.llm_http_headers import pawflow_user_agent
 
     body = json.dumps({
@@ -73,9 +73,8 @@ def refresh_oauth_token(refresh_token: str) -> dict:
         "refresh_token": refresh_token,
         "client_id": _CODEX_CLIENT_ID,
     }).encode("utf-8")
-    ctx = ssl.create_default_context()
-    conn = http.client.HTTPSConnection(
-        _CODEX_TOKEN_ENDPOINT_HOST, 443, context=ctx, timeout=15)
+    conn = https_connection(
+        _CODEX_TOKEN_ENDPOINT_HOST, 443, egress_proxy=egress_proxy, timeout=15)
     try:
         conn.request("POST", _CODEX_TOKEN_ENDPOINT_PATH, body=body, headers={
             "Content-Type": "application/json",

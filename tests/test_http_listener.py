@@ -91,6 +91,33 @@ def test_plain_ws_allows_private_internal_auth_only():
         revoke_token(token)
 
 
+def test_plain_egress_proxy_request_allowed_from_private_source_only():
+    request = (b"CONNECT api.anthropic.com:443 HTTP/1.1\r\n"
+               b"Host: api.anthropic.com:443\r\n\r\n")
+
+    class FakeSocket:
+        def __init__(self, payload):
+            self.payload = payload
+
+        def settimeout(self, value):
+            pass
+
+        def recv(self, _size, flags=0):
+            return self.payload
+
+    class NoRoutes:
+        @staticmethod
+        def match(method, path):
+            raise AssertionError("proxy requests never reach the route table")
+
+    server = object.__new__(_HTTPServerWithRegistry)
+    server._route_registry = NoRoutes()
+    assert server._http_route_allows_plain(
+        FakeSocket(request), ("172.17.0.2", 1)) is True
+    assert server._http_route_allows_plain(
+        FakeSocket(request), ("203.0.113.7", 1)) is False
+
+
 def _create_expired_test_session():
     """Create an expired SecurityManager session and return the token."""
     from core.security import SecurityManager, Role

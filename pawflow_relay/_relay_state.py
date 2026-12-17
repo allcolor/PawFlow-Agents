@@ -49,3 +49,5 @@ class RelayWorkerState:
     local_desktop_voxl_password: str = ""
     local_desktop_session_id: Optional[str] = None
     local_desktop_started_at: Optional[float] = None
+    # LLM egress tunnels (egress_open): session id -> {"sock", "reader"}
+    egress_sessions: Dict[str, dict] = field(default_factory=dict)

@@ -51,9 +51,14 @@ CHANNEL_ATTACHMENT = 5
 """One ``bytes`` value of the JSON message that follows; the stream id is
 ``<message key>.<index>``. Both directions."""
 
+CHANNEL_EGRESS = 6
+"""Raw TCP bytes of one LLM egress tunnel (``egress_open``); the stream id is
+the tunnel session id. Both directions."""
+
 CHANNELS = frozenset({
     CHANNEL_DESKTOP_WS, CHANNEL_DESKTOP_AUDIO,
     CHANNEL_CODE_SERVER_WS, CHANNEL_HTTP_CHUNK, CHANNEL_ATTACHMENT,
+    CHANNEL_EGRESS,
 })
 
 _BIN_REF = "$pawflow_bin"

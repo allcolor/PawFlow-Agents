@@ -149,6 +149,10 @@ class _RelayHostHelperMixin:
             self._host_desktop_connect(conn, req)
             return
 
+        if action == "egress_connect":
+            self._host_egress_connect(conn, req)
+            return
+
         tools_dir = _relay_tools_dir()
         if tools_dir not in sys.path:
             sys.path.insert(0, tools_dir)
@@ -339,6 +343,40 @@ class _RelayHostHelperMixin:
                     destination.sendall(data)
         except OSError:
             logging.getLogger(__name__).debug("Host desktop tunnel closed", exc_info=True)
+        finally:
+            upstream.close()
+
+    def _host_egress_connect(self, conn, req):
+        """Open an LLM egress TCP connection from the host, then pipe bytes.
+
+        Only public destinations (pawflow_relay._relay_egress): the tunnel
+        reaches internet APIs from the user's machine, never its LAN.
+        """
+        import select
+        from pawflow_relay._relay_egress import connect_public
+
+        try:
+            upstream = connect_public(req.get("host"), req.get("port"))
+        except Exception as exc:
+            conn.sendall((json.dumps({
+                "type": "error", "error": str(exc),
+            }) + "\n").encode("utf-8"))
+            return
+        try:
+            conn.sendall(b'{"type":"result","data":{"ok":true}}\n')
+            sockets = (conn, upstream)
+            while not self._stop_event.is_set():
+                readable, _, exceptional = select.select(sockets, (), sockets, 1)
+                if exceptional:
+                    break
+                for source in readable:
+                    data = source.recv(65536)
+                    if not data:
+                        return
+                    destination = upstream if source is conn else conn
+                    destination.sendall(data)
+        except OSError:
+            logging.getLogger(__name__).debug("Host egress tunnel closed", exc_info=True)
         finally:
             upstream.close()
 

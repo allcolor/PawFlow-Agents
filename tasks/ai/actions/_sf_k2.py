@@ -50,8 +50,13 @@ def _handle_sf_k2(self, action, body, store, user_id, flowfile, _helpers):
             flowfile.set_content(json.dumps({"error": f"Credential {idx} has no refresh token"}).encode())
             return [flowfile]
         try:
+            # The refresh follows the service's egress relay, like its CLI.
+            from core.llm_egress import refresh_egress_kwargs
+            egress = refresh_egress_kwargs(
+                svc_id, user_id=user_id, conversation_id=conv_id)
             if provider == "claude-code":
-                tokens = mod.ClaudeCodeSessionMixin._refresh_oauth_token(refresh_token)
+                tokens = mod.ClaudeCodeSessionMixin._refresh_oauth_token(
+                    refresh_token, **egress)
                 mod._persist_tokens_to_service(
                     tokens.get("access_token", ""),
                     tokens.get("refresh_token", refresh_token),
@@ -61,7 +66,8 @@ def _handle_sf_k2(self, action, body, store, user_id, flowfile, _helpers):
                     user_id=user_id,
                     conv_id=conv_id)
             elif provider == "codex-app-server":
-                tokens = mod.refresh_oauth_token(refresh_token)
+                tokens = mod.refresh_oauth_token(
+                    refresh_token, **egress)
                 mod._persist_tokens_to_service(
                     tokens.get("access_token", ""),
                     tokens.get("refresh_token", refresh_token),
@@ -73,7 +79,8 @@ def _handle_sf_k2(self, action, body, store, user_id, flowfile, _helpers):
                     user_id=user_id,
                     conv_id=conv_id)
             else:
-                tokens = mod.refresh_oauth_token(refresh_token)
+                tokens = mod.refresh_oauth_token(
+                    refresh_token, **egress)
                 mod._persist_tokens_to_service(
                     tokens.get("access_token", ""),
                     tokens.get("refresh_token", refresh_token),

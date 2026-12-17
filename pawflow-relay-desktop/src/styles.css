@@ -220,6 +220,7 @@ input:focus, select:focus { outline: 1px solid var(--accent); border-color: var(
 .toggle input:checked + span::after { transform: translateX(16px); background: var(--accent-2); }
 .toggle strong { font-size: 12px; font-weight: 650; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.section-title { margin: 18px 0 8px; }
 button, .button {
   min-height: 34px;
   border: 1px solid #2d7fe8;

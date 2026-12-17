@@ -34,6 +34,25 @@ bar above the logs sets their height. Sizes are kept between sessions
 (renderer `localStorage`) and clamped when the window shrinks; double-click a
 handle to restore its default size.
 
+## Startup and Reconnect
+
+Two switches on the home panel, saved in `<userData>/desktop-settings.json`:
+
+- **Start at login** registers the app with the OS (Windows and macOS login
+  items, an XDG autostart entry on Linux). It starts with `--hidden`, in the
+  tray, without opening the window. Off by default.
+- **Reconnect relays on launch** (on by default) connects again, when the app
+  starts, every physical relay that was connected when it stopped: app quit,
+  reboot or crash. The list follows the user's **Connect all** and
+  **Disconnect all**; quitting the app or shutting the machine down keeps it.
+  A relay that no longer exists is dropped from it.
+
+A relay in that list that exits without a stop request (Docker not started yet
+after a reboot, a network drop, a crash) is started again after 5 s, then 10,
+20, 40 and 60 s at most between attempts; a run that lasted a minute resets the
+delay. Disconnecting cancels a pending attempt. Only one instance of the app
+runs per user: a second launch opens the existing window.
+
 ## Unblocking a Busy Relay
 
 Two buttons sit with the other physical-relay actions:

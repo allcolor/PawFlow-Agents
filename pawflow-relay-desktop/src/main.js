@@ -13,11 +13,17 @@ if (process.platform === 'win32') {
 
 const runningRelays = new Map();
 const startingRelays = new Map();
+const relayRetries = new Map();
 let mainWindow = null;
 let tray = null;
 let isQuitting = false;
 let shutdownComplete = false;
 let shutdownPromise = null;
+let desktopSettings = null;
+// Launched by the OS at login: stay in the tray instead of opening the window.
+const startHidden = process.argv.includes('--hidden');
+const RELAY_RETRY_BASE_MS = 5000;
+const RELAY_RETRY_MAX_MS = 60000;
 
 function pythonCommand() {
   return process.env.PAWFLOW_RELAY_PYTHON || process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
@@ -771,7 +777,7 @@ async function startRelayProcess(name) {
     env: relay.env,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  const entry = { proc, stopRequested: false };
+  const entry = { proc, stopRequested: false, startedAt: Date.now() };
   runningRelays.set(name, entry);
   appendLog(name, `[relay] starting ${name}\n`);
   proc.stdout.on('data', chunk => appendLog(name, chunk.toString()));
@@ -784,12 +790,18 @@ async function startRelayProcess(name) {
     const suffix = entry.stopRequested ? ' after stop request' : '';
     appendLog(name, `[relay] exited with code ${code}${suffix}\n`);
     refreshTrayMenu();
+    // A relay the user left connected comes back on its own: Docker not up yet
+    // after a reboot, a network drop, a crash. A run that lasted resets the backoff.
+    if (!entry.stopRequested && !isQuitting && isRelayWanted(name)) {
+      scheduleRelayRetry(name, Date.now() - entry.startedAt >= RELAY_RETRY_MAX_MS);
+    }
   });
   refreshTrayMenu();
   return { ok: true };
 }
 
 async function stopRelay(name) {
+  cancelRelayRetry(name);
   const entry = runningRelays.get(name);
   const proc = entry && entry.proc;
   if (!proc) {
@@ -857,9 +869,175 @@ async function stopAllRelays() {
 
 async function quitApp() {
   isQuitting = true;
+  for (const name of Array.from(relayRetries.keys())) cancelRelayRetry(name);
   await stopAllRelays();
   shutdownComplete = true;
   app.quit();
+}
+
+// Startup behaviour, kept in <userData>/desktop-settings.json:
+// - launchAtLogin: the OS starts the app (hidden, in the tray) at login;
+// - reconnectOnLaunch: relays connected when the app or the machine went down
+//   are connected again when the app starts;
+// - connectedRelays: the relays the user connected and did not disconnect.
+//   Quitting the app or shutting the machine down does not clear it.
+function desktopSettingsPath() {
+  return path.join(app.getPath('userData'), 'desktop-settings.json');
+}
+
+function loadDesktopSettings() {
+  if (desktopSettings) return desktopSettings;
+  let saved = {};
+  try {
+    saved = JSON.parse(fs.readFileSync(desktopSettingsPath(), 'utf8')) || {};
+  } catch (err) {
+    if (err.code !== 'ENOENT') appendLogToFile('startup', `[startup] unreadable settings, using defaults: ${err.message}`);
+  }
+  desktopSettings = {
+    launchAtLogin: saved.launchAtLogin === true,
+    reconnectOnLaunch: saved.reconnectOnLaunch !== false,
+    connectedRelays: Array.isArray(saved.connectedRelays)
+      ? saved.connectedRelays.filter(name => typeof name === 'string' && name) : [],
+  };
+  return desktopSettings;
+}
+
+function saveDesktopSettings() {
+  const target = desktopSettingsPath();
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  const temp = `${target}.tmp`;
+  fs.writeFileSync(temp, JSON.stringify(loadDesktopSettings(), null, 2), 'utf8');
+  fs.renameSync(temp, target);
+}
+
+function isRelayWanted(name) {
+  return loadDesktopSettings().connectedRelays.includes(name);
+}
+
+function setRelayWanted(name, wanted) {
+  const settings = loadDesktopSettings();
+  const others = settings.connectedRelays.filter(item => item !== name);
+  settings.connectedRelays = wanted ? [...others, name] : others;
+  saveDesktopSettings();
+}
+
+function cancelRelayRetry(name) {
+  const retry = relayRetries.get(name);
+  if (retry && retry.timer) clearTimeout(retry.timer);
+  relayRetries.delete(name);
+}
+
+function scheduleRelayRetry(name, resetBackoff = false) {
+  if (isQuitting) return;
+  const previous = relayRetries.get(name);
+  if (previous && previous.timer) clearTimeout(previous.timer);
+  const attempt = resetBackoff || !previous ? 0 : previous.attempt + 1;
+  const delay = Math.min(RELAY_RETRY_MAX_MS, RELAY_RETRY_BASE_MS * 2 ** attempt);
+  const retry = { attempt, timer: null };
+  retry.timer = setTimeout(() => {
+    retry.timer = null;
+    startWantedRelay(name);
+  }, delay);
+  relayRetries.set(name, retry);
+  appendLog(name, `[relay] reconnecting in ${Math.round(delay / 1000)}s\n`);
+}
+
+async function startWantedRelay(name) {
+  if (isQuitting || !isRelayWanted(name)) return;
+  try {
+    const state = await getRelayState();
+    if (!(state.physicals || []).some(physical => physical.name === name)) {
+      appendLog(name, '[relay] no longer configured; removed from the reconnect list\n');
+      setRelayWanted(name, false);
+      return;
+    }
+    await startRelay(name);
+  } catch (err) {
+    appendLog(name, `[relay] reconnect failed: ${err.message}\n`);
+    scheduleRelayRetry(name);
+  }
+}
+
+// The user's Connect / Disconnect: they also decide what comes back at launch.
+function connectRelay(name) {
+  setRelayWanted(name, true);
+  cancelRelayRetry(name);
+  return startRelay(name);
+}
+
+function disconnectRelay(name) {
+  setRelayWanted(name, false);
+  return stopRelay(name);
+}
+
+function reconnectRelaysOnLaunch() {
+  const settings = loadDesktopSettings();
+  if (!settings.reconnectOnLaunch) return;
+  for (const name of settings.connectedRelays) {
+    appendLog(name, '[relay] reconnecting (was connected before the app stopped)\n');
+    startWantedRelay(name);
+  }
+}
+
+// Packaged: the app binary (the AppImage on Linux). From source: electron plus
+// the app directory.
+function launchCommand() {
+  const executable = process.platform === 'linux' && process.env.APPIMAGE
+    ? process.env.APPIMAGE : process.execPath;
+  const args = app.isPackaged ? [] : [app.getAppPath()];
+  return { executable, args: [...args, '--hidden'] };
+}
+
+function linuxAutostartPath() {
+  const configHome = process.env.XDG_CONFIG_HOME || path.join(app.getPath('home'), '.config');
+  return path.join(configHome, 'autostart', 'pawflow-relay-desktop.desktop');
+}
+
+// Electron's login items cover Windows and macOS; Linux uses an XDG autostart entry.
+function applyLaunchAtLogin(enabled) {
+  const command = launchCommand();
+  if (process.platform !== 'linux') {
+    app.setLoginItemSettings({ openAtLogin: enabled, path: command.executable, args: command.args });
+    return;
+  }
+  const target = linuxAutostartPath();
+  if (!enabled) {
+    fs.rmSync(target, { force: true });
+    return;
+  }
+  const quote = arg => `"${arg.replace(/(["`$\\])/g, '\\$1')}"`;
+  // Desktop entry strings unescape backslashes once more, and % starts a field code.
+  const exec = [command.executable, ...command.args].map(quote).join(' ')
+    .replace(/\\/g, '\\\\').replace(/%/g, '%%');
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, [
+    '[Desktop Entry]',
+    'Type=Application',
+    'Name=PawFlow Relay Desktop',
+    `Exec=${exec}`,
+    'X-GNOME-Autostart-enabled=true',
+    '',
+  ].join('\n'), 'utf8');
+}
+
+function startupSettings() {
+  const settings = loadDesktopSettings();
+  return {
+    launchAtLogin: settings.launchAtLogin,
+    reconnectOnLaunch: settings.reconnectOnLaunch,
+    connectedRelays: [...settings.connectedRelays],
+  };
+}
+
+function updateStartupSettings(input = {}) {
+  const settings = loadDesktopSettings();
+  if (typeof input.launchAtLogin === 'boolean') {
+    applyLaunchAtLogin(input.launchAtLogin);
+    settings.launchAtLogin = input.launchAtLogin;
+  }
+  if (typeof input.reconnectOnLaunch === 'boolean') settings.reconnectOnLaunch = input.reconnectOnLaunch;
+  saveDesktopSettings();
+  return startupSettings();
 }
 
 function trayIcon() {
@@ -899,8 +1077,8 @@ async function refreshTrayMenu() {
         return {
           label: `${workspace.name}${status} · ${workspace.workspaces.length} logical`,
           submenu: [
-            { label: 'Connect all', enabled: !active, click: () => startRelay(workspace.name).catch(err => appendLog(workspace.name, `${err.message}\n`)) },
-            { label: workspace.cleanup_pending ? 'Retry cleanup' : 'Disconnect all', enabled: active || workspace.cleanup_pending, click: () => stopRelay(workspace.name).catch(err => appendLog(workspace.name, `${err.message}\n`)) },
+            { label: 'Connect all', enabled: !active, click: () => connectRelay(workspace.name).catch(err => appendLog(workspace.name, `${err.message}\n`)) },
+            { label: workspace.cleanup_pending ? 'Retry cleanup' : 'Disconnect all', enabled: active || workspace.cleanup_pending, click: () => disconnectRelay(workspace.name).catch(err => appendLog(workspace.name, `${err.message}\n`)) },
             { label: 'Force cleanup', visible: Boolean(workspace.cleanup_pending), click: () => forceCleanupRelayRuntime(workspace.name).then(result => appendLog(workspace.name, `[relay] forced cleanup: ${JSON.stringify(result)}\n`)).catch(err => appendLog(workspace.name, `[relay] force cleanup failed: ${err.message}\n`)) },
             { label: 'Open GUI', click: showMainWindow },
           ],
@@ -930,12 +1108,13 @@ function createTray() {
   refreshTrayMenu();
 }
 
-function createWindow() {
+function createWindow({ show = true } = {}) {
   const win = new BrowserWindow({
     width: 1040,
     height: 720,
     minWidth: 860,
     minHeight: 560,
+    show,
     title: 'PawFlow Relay Desktop',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -1001,6 +1180,10 @@ ipcMain.handle('relay:save-physical', async (_event, input) => {
     throw err;
   }
   if (wasRunning) await startRelay(input.name);
+  if (previousName !== input.name && isRelayWanted(previousName)) {
+    setRelayWanted(previousName, false);
+    setRelayWanted(input.name, true);
+  }
   refreshTrayMenu();
   return result;
 });
@@ -1009,13 +1192,18 @@ ipcMain.handle('relay:delete-physical', async (_event, name) => {
   const state = await getRelayState();
   if (runningPhysicalNames(state).has(name) || state.physicals?.some(physical => physical.name === name && physical.cleanup_pending)) await stopRelay(name);
   const result = await runRelayClientJson(['physical', 'delete', name || '']);
+  setRelayWanted(name, false);
   refreshTrayMenu();
   return result;
 });
 
-ipcMain.handle('relay:start', async (_event, name) => startRelay(name));
+ipcMain.handle('relay:start', async (_event, name) => connectRelay(name));
 
-ipcMain.handle('relay:stop', async (_event, name) => stopRelay(name));
+ipcMain.handle('relay:stop', async (_event, name) => disconnectRelay(name));
+
+ipcMain.handle('relay:startup-settings', async () => startupSettings());
+
+ipcMain.handle('relay:set-startup-settings', async (_event, input) => updateStartupSettings(input || {}));
 ipcMain.handle('relay:force-cleanup', async (_event, name) => forceCleanupRelayRuntime(name));
 
 ipcMain.handle('relay:kill-inflight', async (_event, name) => killInflightCalls(name));
@@ -1057,10 +1245,28 @@ ipcMain.handle('relay:key-init', async (_event, passphrase) =>
 ipcMain.handle('relay:key-rotate', async (_event, passphrase) =>
   runRelayClientJson(['key', 'rotate', '--passphrase-stdin'], passphrase));
 
-app.whenReady().then(() => {
-  createWindow();
-  createTray();
-});
+// One instance per user: a second launch (login item plus a manual start)
+// would race the first one for the same relays.
+if (!app.requestSingleInstanceLock()) {
+  shutdownComplete = true;
+  app.quit();
+} else {
+  app.on('second-instance', showMainWindow);
+  app.whenReady().then(() => {
+    createWindow({ show: !startHidden });
+    createTray();
+    const settings = loadDesktopSettings();
+    // Re-register so the login item follows the app if it was moved or updated.
+    if (settings.launchAtLogin) {
+      try {
+        applyLaunchAtLogin(true);
+      } catch (err) {
+        appendLog('startup', `[startup] launch at login: ${err.message}\n`);
+      }
+    }
+    reconnectRelaysOnLaunch();
+  });
+}
 
 app.on('before-quit', event => {
   isQuitting = true;

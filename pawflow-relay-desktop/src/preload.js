@@ -20,6 +20,8 @@ contextBridge.exposeInMainWorld('pawflowRelay', {
   downloadRelayImage: input => ipcRenderer.invoke('relay:download-image', input),
   cliImageStatus: () => ipcRenderer.invoke('relay:cli-image-status'),
   buildCliImage: () => ipcRenderer.invoke('relay:build-cli-image'),
+  startupSettings: () => ipcRenderer.invoke('relay:startup-settings'),
+  setStartupSettings: input => ipcRenderer.invoke('relay:set-startup-settings', input),
   keyStatus: () => ipcRenderer.invoke('relay:key-status'),
   keyExportPubkey: () => ipcRenderer.invoke('relay:key-export-pubkey'),
   keyInit: passphrase => ipcRenderer.invoke('relay:key-init', passphrase),

@@ -61,6 +61,12 @@ async function refresh() {
     state.cliImage = null;
     appendLog('cli-image-build', `[status] ${err.message}\n`);
   }
+  try {
+    state.startup = await window.pawflowRelay.startupSettings();
+  } catch (err) {
+    state.startup = null;
+    appendLog('startup', `[startup] ${err.message}\n`);
+  }
   if (state.selected.name) {
     const exists = state.selected.type === 'server'
       ? state.servers.some(s => s.name === state.selected.name)
@@ -181,6 +187,11 @@ function renderHomePanel() {
         <div class="info-row"><span>Running</span><strong>${state.running.size}</strong></div>
         <div class="info-row" title="Image PawFlow uses for CLI agents of LLM services that run on this relay (cli_execution_relay)"><span>CLI image (pawflow-claude-code)</span><strong id="cliImageState">${escapeHtml(cliText)}</strong></div>
       </div>
+      <h3 class="section-title">Startup</h3>
+      <div class="toggle-grid">
+        <label class="toggle" title="Start PawFlow Relay Desktop in the tray when you log in to this computer"><input id="startupLaunchAtLogin" type="checkbox" ${state.startup && state.startup.launchAtLogin ? 'checked' : ''} ${state.startup ? '' : 'disabled'}><span></span><strong>Start at login</strong></label>
+        <label class="toggle" title="When the app starts, connect again the relays that were connected when it stopped (app quit, reboot, crash). A relay that drops is reconnected automatically."><input id="startupReconnect" type="checkbox" ${state.startup && state.startup.reconnectOnLaunch ? 'checked' : ''} ${state.startup ? '' : 'disabled'}><span></span><strong>Reconnect relays on launch</strong></label>
+      </div>
       <div class="actions">
         <button id="homeAddServer">Add Server</button>
         <button id="homeAddWorkspace" class="secondary">Add Relay</button>
@@ -195,6 +206,21 @@ function renderHomePanel() {
   $('#homeBuildImage').addEventListener('click', () => setSelected('image-builder'));
   $('#homeBuildCliImage').addEventListener('click', buildCliImage);
   $('#homeRelayKey').addEventListener('click', () => setSelected('relay-key'));
+  $('#startupLaunchAtLogin').addEventListener('change', event => saveStartupSetting('launchAtLogin', event.target));
+  $('#startupReconnect').addEventListener('change', event => saveStartupSetting('reconnectOnLaunch', event.target));
+}
+
+async function saveStartupSetting(key, input) {
+  input.disabled = true;
+  try {
+    state.startup = await window.pawflowRelay.setStartupSettings({ [key]: input.checked });
+    toast('Startup setting saved');
+  } catch (err) {
+    input.checked = !input.checked;
+    toast(err.message, true);
+  } finally {
+    input.disabled = false;
+  }
 }
 
 async function buildCliImage() {

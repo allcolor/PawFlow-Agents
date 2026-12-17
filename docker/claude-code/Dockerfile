@@ -11,7 +11,10 @@ RUN echo 'Acquire::Retries "0";' > /etc/apt/apt.conf.d/00pawflow-no-retries \
 RUN apt-get update && apt-get install -y --no-install-recommends \
     python3 python3-pip git ca-certificates curl unzip chrony tmux bubblewrap tini ripgrep time \
     xvfb x11vnc novnc websockify chromium dbus-x11 xterm \
+    fuse3 python3-pyfuse3 python3-trio \
     && rm -rf /var/lib/apt/lists/*
+# fuse3/pyfuse3/trio: a container started on a relay host mounts its session
+# view itself (pawflow_relay.runtime_fs_mount, docs/RELAY_CLI_EXECUTION_PLAN.md).
 
 # Use upstream rclone instead of the distro package so OAuth config generation
 # and relay-side mount behavior match current rclone releases.

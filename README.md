@@ -304,6 +304,7 @@ external agent through MCP, AG-UI, A2A, or ACP:
 | **Claude Code (`cc -p`)** | Non-interactive CLI subprocess/container + MCP | Supported transport for programmatic Claude Code sessions; choose authentication appropriate to the integration |
 | **Codex app-server** | App-server protocol in pooled container | Supported native integration, with OpenAI API-key or ChatGPT subscription login |
 | **[External MCP agents](docs/PUBLISHED_MCP_SERVER.md)** (`external_mcp`) | External MCP client attached to a PawFlow conversation | Bring Claude Code, Codex, Agy/Gemini, OpenCode, JCode, Pi, Hermes, or another MCP client with its own model and native session; share PawFlow tools and context |
+| **[Hosted MCP agents](docs/HOSTED_MCP_AGENTS.md)** (`hosted_cc`, `hosted_codex`, `hosted_agy`, `hosted_opencode`, `hosted_jcode`, `hosted_pi`, `hosted_hermes`) | External MCP client run by PawFlow in a container | The same external MCP agent, but PawFlow starts and stops the CLI; log it in once from the webchat terminal |
 | **[External AG-UI agents](docs/llm_providers.md#external-ag-ui-agent-runtime)** (`external_agui`) | Remote HTTP/SSE agent endpoint | Use an existing AG-UI agent as a conversation participant, with streaming, tools, shared state, and user questions |
 | **[Remote A2A agents](docs/a2a_integration.md)** | Agent Card + A2A HTTP+JSON | Send tasks to agents on another PawFlow instance or compatible runtime, retrieve results, and cancel tasks |
 
@@ -315,6 +316,9 @@ agent's tools independently of its LLM choice.
 Self-hosted and third-party LLMs can use an OpenAI-compatible endpoint.
 See [LLM Providers](docs/llm_providers.md) for configuration, authentication,
 and provider-specific behavior.
+Any LLM service can also send its traffic (API calls, CLI inference, OAuth
+refresh) out through a connected relay instead of the server; see
+[LLM Egress Relay](docs/LLM_EGRESS_RELAY.md).
 
 ### Multi-LLM Advisor Aggregation
 
@@ -461,6 +465,9 @@ An authenticated MCP client can also become a first-class `external_mcp`
 conversation agent. Its terminal receives user, delegate, and shared-context A2A
 turns while PawFlow keeps the conversation, permissions, relay tools, and result
 routing durable.
+With a `hosted_*` service the client runs on the PawFlow server instead, with
+Start, Stop, and Terminal controls in the webchat; see
+[Hosted MCP agents](docs/HOSTED_MCP_AGENTS.md).
 
 ### Agent-to-Agent (A2A)
 

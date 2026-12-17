@@ -12,6 +12,8 @@
 | [PlanStore Migration Runbook](PLANSTORE_MIGRATION_RUNBOOK.md) | Operator preflight, activation, exclusive writer cutover, canary, irreversible first-write fence, and rollback procedure |
 | [Agent Collaboration and Tool Safety Plan](AGENT_COLLABORATION_AND_TOOL_SAFETY_PLAN.md) | Implemented opt-in contracts for turn-scoped tool authorization, ordered lifecycle replay, bounded group deliberation, unified agent runs, and resource provenance |
 | [LLM Providers](llm_providers.md) | Provider selection, API/subscription credentials, compatible endpoints, and delegated vision for text-only models |
+| [LLM Egress Relay](LLM_EGRESS_RELAY.md) | Send a service's LLM traffic (API calls, CLI inference, OAuth refresh) out through a relay host instead of the PawFlow server |
+| [Hosted MCP Agents](HOSTED_MCP_AGENTS.md) | Run an external MCP agent's own CLI (Claude Code, Codex, Agy, OpenCode, JCode, Pi, Hermes) in a PawFlow container with Start/Stop/Terminal |
 | [Multi-LLM Aggregator](llm_aggregator.md) | Configure parallel read-only advisors and a final synthesis/execution LLM |
 | [Claude Code Interactive](CLAUDE_CODE_INTERACTIVE.md) | Recommended Claude Code provider: observable, tmux-backed interactive sessions |
 | [PawCode CLI](pawcode.md) | Terminal client, stream-JSON mode, shared conversations |

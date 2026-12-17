@@ -6,6 +6,11 @@ repository entries are outbound servers consumed by PawFlow, while a published
 conversation exposes PawFlow tools to Claude Code, Codex, Gemini CLI/Agy,
 OpenCode, JCode, Pi, Hermes, and other MCP clients.
 
+The client can also run on the PawFlow server itself: bind the agent to a
+`hosted_*` LLM service and use its **Start / Stop / Terminal** controls. See
+[Hosted MCP agents](HOSTED_MCP_AGENTS.md); the publication, lease and
+terminal contract below are unchanged.
+
 ## Publish a conversation
 
 1. Select the conversation in the chat UI.

@@ -170,6 +170,12 @@ The generated launcher enforces one session bundle per local process:
 Arguments after the launch command are forwarded to the underlying client. For
 example, append `-- --model sonnet` to the generated Claude Code command.
 
+On POSIX, `--detach` starts the client's tmux session without attaching to it
+(the window is pinned to a 220x50 grid) and `--tmux-session NAME` replaces the
+derived session name. PawFlow's [hosted MCP agents](HOSTED_MCP_AGENTS.md) use
+both (`--detach --tmux-session pawflow`) to run this same bundle in a
+server-side container.
+
 For another MCP-compatible client, create a dedicated client profile or
 per-invocation configuration and point it at `SESSION/mcp.json`. If the client
 expects only one server object rather than an `mcpServers` map, use

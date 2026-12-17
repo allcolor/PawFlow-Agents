@@ -64,6 +64,7 @@ CLI / MITM / provider --CONNECT host:443--> PawFlow listener (egress proxy)
 | Path | How it egresses |
 |---|---|
 | CLI containers: Claude Code (`-p`, interactive, `cc_mcp`), Codex (app-server, interactive, `codex_mcp`), Gemini, Antigravity (observer, `agy_mcp`, ACP), Cursor/Grok ACP, OpenCode | `HTTPS_PROXY`/`HTTP_PROXY` with `NO_PROXY` for PawFlow's own endpoints (`core.llm_egress.container_proxy_env`). |
+| Hosted MCP clients (`hosted_*`, [Hosted MCP agents](HOSTED_MCP_AGENTS.md)) | Same container proxy environment for the client process; PawFlow's address stays in `NO_PROXY`, so the client's MCP bridge reaches PawFlow directly. |
 | MITM proxies (`tools/cc_interactive_proxy.py`, `tools/ag_observer_proxy.py`) | Upstream via `PAWFLOW_EGRESS_PROXY` CONNECT (`tools/egress_connect.py`); the vendor host mapped to the in-container MITM stays in `NO_PROXY`; no DNS resolution on the server. |
 | Generic `acp` command (runs on the PawFlow host) | Proxy environment on loopback. |
 | API providers (`openai`, `openai-responses`, `azure-openai`, `copilot`, `omniroute`, `anthropic`, JSON helper) | `core.llm_egress.api_connection`: `http.client` CONNECT tunnel through the loopback proxy. Loopback/LAN targets (relay-proxy URLs, local endpoints) stay direct. |

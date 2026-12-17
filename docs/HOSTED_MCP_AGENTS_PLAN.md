@@ -1,6 +1,7 @@
 # Hosted MCP Agents — Implementation Plan
 
-Status: **planned, not implemented**. Decisions 2026-12-17 (Quentin):
+Status: **implemented** (reference: [HOSTED_MCP_AGENTS.md](HOSTED_MCP_AGENTS.md)).
+Decisions 2026-12-17 (Quentin):
 provider names `hosted_*`; Pi, JCode and Hermes are added to the CLI image;
 workspace mounts follow the existing CLI rule (see §6); the hosted client can
 route its traffic through an egress relay (`docs/LLM_EGRESS_RELAY.md`).

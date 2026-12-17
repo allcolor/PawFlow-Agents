@@ -6,6 +6,38 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **CLI containers on a relay host.** An LLM service can name a connected
+  relay in `cli_execution_relay`: every container the service needs then
+  starts with that relay host's Docker (Linux, Windows/WSL or macOS; relay
+  started with `--allow-local --allow-exec`, image `pawflow-claude-code`
+  built there) instead of the PawFlow server. Supported: Claude Code
+  interactive and `cc_mcp`, Codex interactive and `codex_mcp`, Antigravity
+  and `agy_mcp`, `claude-code` (`-p`), `codex-app-server`, `gemini`,
+  `opencode`, `cursor-acp`, `grok-build-acp` and hosted MCP agents. The
+  container mounts its session files from PawFlow and reaches PawFlow through
+  the relay's reverse tunnel; long-lived CLI processes connect back through
+  that tunnel. A missing or disconnected relay fails the turn and never falls
+  back to the server. The webchat terminal of such a container opens on the
+  relay host. See `docs/RELAY_CLI_EXECUTION_PLAN.md`.
+- **LLM egress through a relay.** An LLM service can send its provider
+  traffic through a user's relay (`egress_relay`), for API providers and CLI
+  containers alike, including OAuth refreshes. See `docs/LLM_EGRESS_RELAY.md`.
+- **Hosted MCP agents.** PawFlow can run an external MCP agent's CLI (Claude
+  Code, Codex, Antigravity, OpenCode, JCode, Pi, Hermes) in a PawFlow
+  container connected to its published MCP server, with start, stop, status
+  and terminal from the agent card. The CLI image adds Pi, JCode and Hermes.
+  See `docs/HOSTED_MCP_AGENTS.md`.
+
+### Security
+
+- A relay re-checks every Docker command PawFlow sends for its CLI
+  containers (`cli_runtime` host action): allowlisted verbs, PawFlow labels
+  and image, bind mounts only from the relay's own workspace root, commands
+  only on containers this server started, no shell, and environment values
+  never in a command line or log.
+
 ## [1.0.0-beta.342] — 2026-12-15
 
 ### Fixed

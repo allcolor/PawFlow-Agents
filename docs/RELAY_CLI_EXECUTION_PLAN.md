@@ -9,7 +9,10 @@ limited to `docker exec -it --user <uid:gid> pf-<name> tmux attach -t
 pawflow` (`pawflow-agy` for Antigravity). Hosted MCP agents (`hosted_*`)
 also run on a relay. Every Docker command reaches the relay through its
 `cli_runtime` host action, which re-checks the policy itself (section 6).
-Not yet: the stream providers. Orphans of a previous server run are removed from the relay
+The stream providers `claude-code` (`-p`), `codex-app-server` and `gemini`
+start their pool container on the relay and reach their long-lived process
+through a dial-back stream (section 7). Not yet: native ACP agents and
+OpenCode. Orphans of a previous server run are removed from the relay
 when the next container starts there. Decision 2026-12-17 (Quentin): run the CLI provider
 containers on a relay's host instead of the PawFlow server, starting with a
 small slice compatible with the full design in
@@ -235,6 +238,16 @@ command. A command that does not connect back within 30 s fails the start.
 On every relay Docker command, `-e NAME=value` options are moved into the
 request environment (`split_env_values`): values never appear in an argv
 the relay runs or logs.
+
+The stream pools (`core/cli_runtime/pool_relay.py`) start a fresh
+container on the relay for each acquire (no ready pool there), with the
+pool's limits and user but no bind mount: the compatibility workspace
+mount (`PAWFLOW_CLI_WORKSPACE_MOUNT`) does not apply on a relay, `/skills`
+and `/filestore` come from the session view. PawFlow URLs in the launch
+environment and arguments, `.mcp.json` (Claude Code), `.codex/config.toml`
+(Codex) and `.gemini/settings.json` plus the ACP `session/new` /
+`session/load` MCP specs (Gemini) point at the relay tunnel. The hard kill
+of `claude -p` (`kill -9 -<pgid>` in the container) is routed to the relay.
 
 ## 8. Terminal viewer and prompt injection
 

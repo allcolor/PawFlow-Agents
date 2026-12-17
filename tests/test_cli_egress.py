@@ -58,7 +58,7 @@ class _CapturePool:
 
     def _exec(self, *args, extra_env=None, **kwargs):
         self.extra_env = extra_env
-        return "proc"
+        return SimpleNamespace()  # a Popen-like process
 
     exec_claude = _exec
     exec_codex = _exec

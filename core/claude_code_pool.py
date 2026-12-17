@@ -35,6 +35,28 @@ from core.apparmor import apparmor_security_opts
 logger = logging.getLogger(__name__)
 
 
+def _docker(cmd, **kwargs):
+    """``subprocess.run(cmd)`` for a docker command, on the relay host when
+    the container it names was started there (core/cli_runtime/registry)."""
+    from core.cli_runtime.registry import docker_run
+    prefix = docker_cmd()
+    return docker_run(
+        list(cmd[len(prefix):]),
+        lambda args, **kw: subprocess.run(prefix + args, **kw),  # nosec B603
+        **kwargs)
+
+
+def _popen(cmd, **kwargs):
+    """``subprocess.Popen(cmd)`` for a docker exec; a relay-hosted container
+    gets a dial-back stream with the same API (core/cli_runtime/relay_stdio)."""
+    from core.cli_runtime.registry import docker_popen
+    prefix = docker_cmd()
+    return docker_popen(
+        list(cmd[len(prefix):]),
+        lambda args, **kw: subprocess.Popen(prefix + args, **kw),  # nosec B603
+        **kwargs)
+
+
 @dataclass
 class _ContainerInfo:
     """State of a pool container.
@@ -181,7 +203,8 @@ class ClaudeCodePool:
         value = os.environ.get(name, default).strip()
         return value if value.isdigit() else default
 
-    def acquire(self, workspace_mount_args: Optional[List[str]] = None) -> str:
+    def acquire(self, workspace_mount_args: Optional[List[str]] = None,
+                relay_runtime=None) -> str:
         """Acquire a container for a new CC exec. Returns container name.
 
         Prefers a pre-warmed container from `_ready`. Falls back to a
@@ -191,7 +214,13 @@ class ClaudeCodePool:
 
         Raises RuntimeError if the pool is at its hard cap
         (`PAWFLOW_CC_POOL_MAX`).
+
+        ``relay_runtime`` (a service with ``cli_execution_relay``) starts a
+        fresh container on that relay host; workspace mounts do not apply
+        there and the ready pool is never used for it.
         """
+        if relay_runtime is not None:
+            return self._acquire_on_relay(relay_runtime)
         workspace_mount_args = list(workspace_mount_args or [])
         spawn_needed = False
         name = None
@@ -240,6 +269,14 @@ class ClaudeCodePool:
         # Fire-and-forget top-up — keeps `_ready` at `prewarm_count`.
         self._trigger_topup()
         return name
+
+    def _acquire_on_relay(self, relay_runtime) -> str:
+        from core.cli_runtime.pool_relay import acquire_relay_container
+        return acquire_relay_container(
+            self, relay_runtime, prefix="pf-cc-pool-", kind="cc-pool",
+            label="Claude Code", info_factory=lambda name: _ContainerInfo(
+                name=name, active_sessions=1, max_sessions=1,
+                last_used=time.monotonic()))
 
     def release(self, container_name: str):
         """Destroy the container backing a CC exec (`docker rm -f`).
@@ -343,6 +380,10 @@ class ClaudeCodePool:
             subprocess.Popen with stdin/stdout/stderr
         """
         host_ip = get_host_ip()
+        # A relay-hosted container reaches PawFlow through the relay tunnel.
+        from core.cli_runtime.pool_relay import for_container
+        extra_env, claude_args = for_container(
+            container_name, extra_env, list(claude_args))
 
         # Per-exec mount namespace via `unshare -m`: each docker exec gets
         # its own private view of the filesystem. We bind the user's slot
@@ -479,7 +520,7 @@ class ClaudeCodePool:
                 "Pool exec envs=%s cmd_tail=%s",
                 _env_preview, " ".join(cmd[-6:]))
 
-        return subprocess.Popen(cmd, **popen_kwargs)  # nosec B603
+        return _popen(cmd, **popen_kwargs)
 
     def status(self) -> dict:
         """Return pool status for diagnostics."""
@@ -678,7 +719,7 @@ class ClaudeCodePool:
         docker rm -f can take ~1s.
         """
         try:
-            subprocess.run(  # nosec B603
+            _docker(  # nosec B603
                 docker_cmd() + ["rm", "-f", name],
                 capture_output=True, timeout=10)
             logger.info("Pool container killed: %s", name)
@@ -688,7 +729,7 @@ class ClaudeCodePool:
     def _is_container_alive(self, name: str) -> bool:
         """Check if a container is still running."""
         try:
-            result = subprocess.run(  # nosec B603
+            result = _docker(  # nosec B603
                 docker_cmd() + ["inspect", "-f", "{{.State.Running}}", name],
                 capture_output=True, text=True, timeout=5)
             return result.stdout.strip() == "true"

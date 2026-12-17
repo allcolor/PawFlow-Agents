@@ -570,13 +570,26 @@ class LLMGeminiMixin(_GeminiStreamMixin, _GeminiAcpProtocolMixin, GeminiSessionM
         from core.cli_workspace_mounts import (
             build_cli_workspace_mount_args, build_skill_mount_args,
         )
+        from core.cli_runtime.pool_relay import relay_runtime_for, rewrite_files
         pool = GeminiPool.instance()
-        workspace_mounts = [] if container_name else (
-            build_cli_workspace_mount_args(
-                conversation_id, agent_name, user_id=user_id)
-            + build_skill_mount_args(
-                conversation_id, agent_name, user_id=user_id))
-        container = container_name or pool.acquire(workspace_mount_args=workspace_mounts)
+        # Relay execution (docs/RELAY_CLI_EXECUTION_PLAN.md): a new container
+        # starts on the relay host; settings.json points at the relay tunnel
+        # (the ACP session/new and session/load specs are rewritten where
+        # they are sent, see _gemini_acp_new_session).
+        relay_rt = None if container_name else relay_runtime_for(
+            self, user_id=user_id, conversation_id=conversation_id,
+            agent_name=agent_name)
+        if relay_rt is not None:
+            container = pool.acquire(relay_runtime=relay_rt)
+            rewrite_files(relay_rt, [os.path.join(workdir, ".gemini", "settings.json")])
+        else:
+            workspace_mounts = [] if container_name else (
+                build_cli_workspace_mount_args(
+                    conversation_id, agent_name, user_id=user_id)
+                + build_skill_mount_args(
+                    conversation_id, agent_name, user_id=user_id))
+            container = container_name or pool.acquire(
+                workspace_mount_args=workspace_mounts)
         rel = os.path.relpath(workdir, _get_sessions_base()).replace("\\", "/")
         session_dir = f"/cc_sessions/{rel}"
         from core.cli_process_config import merge_cli_environment
@@ -603,6 +616,7 @@ class LLMGeminiMixin(_GeminiStreamMixin, _GeminiAcpProtocolMixin, GeminiSessionM
             container, session_dir, cmd,
             extra_env=extra or None,
             **popen_kwargs)
+        proc._pf_container = container
         return proc, container
 
     def _gemini_pool_release(self, container_name):

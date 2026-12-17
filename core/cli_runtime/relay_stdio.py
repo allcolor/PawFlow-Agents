@@ -193,15 +193,20 @@ class RelayStdioProcess:
                     pass
         self._done.set()
 
-    def _control(self, message: dict) -> None:
+    def _submit(self, opcode: int, data: bytes):
+        """Schedule a frame on the stream's loop; None once it is closed."""
         loop = self._loop
         if loop is None or self._writer is None:
-            return
+            return None
+        coro = self._send(opcode, data)
         try:
-            asyncio.run_coroutine_threadsafe(
-                self._send(0x01, json.dumps(message).encode("utf-8")), loop)
+            return asyncio.run_coroutine_threadsafe(coro, loop)
         except RuntimeError:
-            pass  # loop already closed: the stream is over
+            coro.close()  # loop already closed: the stream is over
+            return None
+
+    def _control(self, message: dict) -> None:
+        self._submit(0x01, json.dumps(message).encode("utf-8"))
 
     async def _send(self, opcode: int, data: bytes) -> None:
         from services.filesystem_service import _ws_send_frame
@@ -212,10 +217,8 @@ class RelayStdioProcess:
             await _ws_send_frame(writer, data, opcode)
 
     def _stdin_pump(self) -> None:
-        loop = self._loop
         if self._in_r is None:
-            asyncio.run_coroutine_threadsafe(self._send(
-                0x01, b'{"type": "stdin_eof"}'), loop)
+            self._submit(0x01, b'{"type": "stdin_eof"}')
             return
         try:
             while not self._done.is_set():
@@ -223,12 +226,14 @@ class RelayStdioProcess:
                 if not ready:
                     continue
                 data = os.read(self._in_r, 65536)
-                if not data:
-                    asyncio.run_coroutine_threadsafe(self._send(
-                        0x01, b'{"type": "stdin_eof"}'), loop).result(30)
+                future = (self._submit(0x01, b'{"type": "stdin_eof"}')
+                          if not data else
+                          self._submit(0x02, bytes([STDIN]) + data))
+                if future is None:
                     return
-                asyncio.run_coroutine_threadsafe(self._send(
-                    0x02, bytes([STDIN]) + data), loop).result(30)
+                future.result(30)
+                if not data:
+                    return
         except Exception:
             logger.debug("[relay-stdio] stdin pump ended", exc_info=True)
         finally:

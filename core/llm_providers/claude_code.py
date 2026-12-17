@@ -289,12 +289,14 @@ class LLMClaudeCodeMixin(
             return
         import subprocess as _sp  # nosec B404
         from pawflow_relay.utils import docker_cmd
+        from core.cli_runtime.registry import docker_run
         # SIGKILL the entire process group (negative PID). claude CLI
         # forks Node workers; killing only the root PID leaves them
-        # orphaned (reparented to PID 1) and they keep running.
-        _r = _sp.run(  # nosec B603
-            docker_cmd() + ["exec", _container,
-                             "kill", "-9", f"-{_pid}"],
+        # orphaned (reparented to PID 1) and they keep running. Routed to the
+        # relay host when the container runs there.
+        _r = docker_run(
+            ["exec", _container, "kill", "-9", f"-{_pid}"],
+            lambda a, **kw: _sp.run(docker_cmd() + a, **kw),  # nosec B603
             capture_output=True, timeout=5,
         )
         if _r.returncode == 0:
@@ -491,14 +493,25 @@ class LLMClaudeCodeMixin(
         from core.cli_workspace_mounts import (
             build_cli_workspace_mount_args, build_skill_mount_args,
         )
+        from core.cli_runtime.pool_relay import relay_runtime_for, rewrite_files
         pool = ClaudeCodePool.instance()
-        workspace_mounts = build_cli_workspace_mount_args(
-            conversation_id, agent_name, user_id=user_id)
-        # Bind-mount assigned-skill directories at /skills/<name> so SKILL.md
-        # asset references resolve inside the container.
-        workspace_mounts = workspace_mounts + build_skill_mount_args(
-            conversation_id, agent_name, user_id=user_id)
-        container = pool.acquire(workspace_mount_args=workspace_mounts)
+        # Relay execution (docs/RELAY_CLI_EXECUTION_PLAN.md): the container
+        # starts on the relay host and mounts its session view, /filestore
+        # and /skills itself; .mcp.json points at the relay tunnel.
+        relay_rt = relay_runtime_for(
+            self, user_id=user_id, conversation_id=conversation_id,
+            agent_name=agent_name)
+        if relay_rt is not None:
+            container = pool.acquire(relay_runtime=relay_rt)
+            rewrite_files(relay_rt, [os.path.join(workdir, ".mcp.json")])
+        else:
+            workspace_mounts = build_cli_workspace_mount_args(
+                conversation_id, agent_name, user_id=user_id)
+            # Bind-mount assigned-skill directories at /skills/<name> so
+            # SKILL.md asset references resolve inside the container.
+            workspace_mounts = workspace_mounts + build_skill_mount_args(
+                conversation_id, agent_name, user_id=user_id)
+            container = pool.acquire(workspace_mount_args=workspace_mounts)
         _rel = os.path.relpath(workdir, _get_sessions_base()).replace("\\", "/")
         _session_dir = f"/cc_sessions/{_rel}"
         # Pass API key / base URL / TLS skip to container if configured

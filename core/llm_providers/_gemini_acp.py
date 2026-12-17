@@ -135,17 +135,21 @@ class _GeminiAcpProtocolMixin:
         return result
 
     def _gemini_acp_new_session(self, proc, container_dir: str, mcp_servers: list) -> dict:
+        from core.cli_runtime.pool_relay import for_mcp_servers
         return self._gemini_acp_request(proc, "session/new", {
             "cwd": container_dir,
-            "mcpServers": mcp_servers,
+            "mcpServers": for_mcp_servers(
+                getattr(proc, "_pf_container", ""), mcp_servers),
         })
 
     def _gemini_acp_load_session(self, proc, session_id: str,
                                  container_dir: str, mcp_servers: list) -> dict:
+        from core.cli_runtime.pool_relay import for_mcp_servers
         return self._gemini_acp_request(proc, "session/load", {
             "sessionId": session_id,
             "cwd": container_dir,
-            "mcpServers": mcp_servers,
+            "mcpServers": for_mcp_servers(
+                getattr(proc, "_pf_container", ""), mcp_servers),
         })
 
     @staticmethod

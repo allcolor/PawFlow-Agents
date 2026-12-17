@@ -106,13 +106,24 @@ class LLMCodexAppServerMixin(
         from core.cli_workspace_mounts import (
             build_cli_workspace_mount_args, build_skill_mount_args,
         )
+        from core.cli_runtime.pool_relay import relay_runtime_for, rewrite_files
         pool = CodexPool.instance()
-        workspace_mounts = [] if container_name else (
-            build_cli_workspace_mount_args(
-                conversation_id, agent_name, user_id=user_id)
-            + build_skill_mount_args(
-                conversation_id, agent_name, user_id=user_id))
-        container = container_name or pool.acquire(workspace_mount_args=workspace_mounts)
+        # Relay execution (docs/RELAY_CLI_EXECUTION_PLAN.md): a new container
+        # starts on the relay host; config.toml points at the relay tunnel.
+        relay_rt = None if container_name else relay_runtime_for(
+            self, user_id=user_id, conversation_id=conversation_id,
+            agent_name=agent_name)
+        if relay_rt is not None:
+            container = pool.acquire(relay_runtime=relay_rt)
+            rewrite_files(relay_rt, [os.path.join(workdir, ".codex", "config.toml")])
+        else:
+            workspace_mounts = [] if container_name else (
+                build_cli_workspace_mount_args(
+                    conversation_id, agent_name, user_id=user_id)
+                + build_skill_mount_args(
+                    conversation_id, agent_name, user_id=user_id))
+            container = container_name or pool.acquire(
+                workspace_mount_args=workspace_mounts)
         _rel = os.path.relpath(workdir, _get_sessions_base()).replace("\\", "/")
         _session_dir = f"/cc_sessions/{_rel}"
         from core.cli_process_config import merge_cli_environment

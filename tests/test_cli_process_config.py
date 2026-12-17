@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pytest
 
 from core.cli_process_config import (
@@ -18,13 +20,14 @@ class _Client:
 class _CapturePool:
     def __init__(self):
         self.extra_env = None
+        self.proc = SimpleNamespace()  # a Popen-like process
 
     def acquire(self, workspace_mount_args=None):
         return "container"
 
     def _exec(self, *args, extra_env=None, **kwargs):
         self.extra_env = extra_env
-        return "proc"
+        return self.proc
 
     exec_claude = _exec
     exec_codex = _exec
@@ -134,7 +137,7 @@ def test_claude_batch_injects_resolved_environment(monkeypatch):
     })
     proc, container = client._pool_popen(
         "/tmp/session", ["claude"], user_id="u", conversation_id="c")
-    assert (proc, container) == ("proc", "container")
+    assert (proc, container) == (pool.proc, "container")
     assert pool.extra_env["CUSTOM"] == "value"
     assert pool.extra_env["EMPTY"] == ""
     assert "HOME" not in pool.extra_env

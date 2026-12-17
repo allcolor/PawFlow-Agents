@@ -1555,6 +1555,8 @@ class LLMConnectionService(BaseService):
     _CLI_EXECUTION_RELAY_PROVIDERS = ("claude-code-interactive", "cc_mcp",
                                       "codex-interactive", "codex_mcp",
                                       "antigravity-interactive", "agy_mcp",
+                                      "claude-code", "codex-app-server",
+                                      "gemini",
                                       "hosted_cc", "hosted_codex", "hosted_agy",
                                       "hosted_opencode", "hosted_jcode",
                                       "hosted_pi", "hosted_hermes")

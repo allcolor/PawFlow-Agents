@@ -40,7 +40,9 @@ class FakeRelay:
         assert action == "runtime_listen"
         return {"ok": True, "host": "172.18.0.5", "port": 19995}
 
-    def exec_argv(self, path, argv, timeout=None, env=None, local=False):
+    def cli_runtime(self, argv, *, server_id, timeout=None, env=None):
+        assert server_id == "srv1"
+        argv = ["docker", *argv]
         self.execs.append((argv, env))
         if argv[1:2] == ["exec"] and "test" in argv:
             return {"stdout": "", "stderr": "",

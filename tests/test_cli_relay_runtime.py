@@ -89,7 +89,9 @@ class FakeRelay:
         assert action == "runtime_listen"
         return {"ok": True, "host": "172.18.0.5", "port": 19995}
 
-    def exec_argv(self, path, argv, timeout=None, env=None, local=False):
+    def cli_runtime(self, argv, *, server_id, timeout=None, env=None):
+        assert server_id == "srv1"
+        argv = ["docker", *argv]
         self.execs.append((argv, env))
         if argv[1:2] == ["ps"]:
             return {"stdout": "pf-srv1-cci-old\npf-srv1-cci-live\n",
@@ -160,7 +162,7 @@ def test_session_view_passes_the_token_by_name(runtime):
 
 def test_session_view_timeout_fails(runtime, monkeypatch):
     rt_obj, relay = runtime
-    relay.exec_argv = lambda *a, **k: {"stdout": "", "stderr": "", "returncode": 1}
+    relay.cli_runtime = lambda *a, **k: {"stdout": "", "stderr": "", "returncode": 1}
     clock = iter(range(0, 1000, 10))
     monkeypatch.setattr(rr.time, "monotonic", lambda: next(clock))
     with pytest.raises(RelayRuntimeUnavailable, match="did not come up"):

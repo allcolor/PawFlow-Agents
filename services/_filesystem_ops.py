@@ -757,6 +757,28 @@ class _RelayFsOpsMixin:
             kwargs["_request_timeout"] = request_timeout
         return self._request("exec", path, **kwargs)
 
+    def cli_runtime(self, argv: list[str], *, server_id: str, timeout=None,
+                    env: dict = None):
+        """Run one Docker command for a relay-hosted CLI container.
+
+        ``argv`` is the docker argv without ``docker``. The relay host helper
+        validates it against pawflow_relay.cli_runtime_policy and the target
+        container's PawFlow labels before running it without a shell
+        (docs/RELAY_CLI_EXECUTION_PLAN.md, section 6).
+        """
+        if not server_id:
+            raise ValueError("cli_runtime requires server_id")
+        kwargs = {"argv": list(argv), "server_id": server_id, "local": True}
+        if timeout is not None:
+            kwargs["timeout"] = timeout
+            try:
+                kwargs["_request_timeout"] = max(1.0, float(timeout)) + 5.0
+            except (TypeError, ValueError):
+                pass
+        if env:
+            kwargs["env"] = env
+        return self._request("cli_runtime", ".", **kwargs)
+
     def exec_stream(self, path: str, command: str, timeout=None,
                     shell: str = "", on_output=None, env: dict = None):
         """Execute a command with streaming output via on_output(stream, data).

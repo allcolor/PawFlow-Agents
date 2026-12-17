@@ -6,14 +6,16 @@ every container it creates, an approved image, bind mounts only from the
 roots the relay declared, and none of the flags that would hand the
 container the host (privileged mode, host namespaces, the Docker socket).
 
-The server enforces this before sending; the relay host helper will enforce
-the same rules on its side (docs/RELAY_CLI_EXECUTION_PLAN.md, section 6).
+The server enforces this before sending (core.cli_runtime.docker_backend)
+and the relay host helper enforces it again before running anything
+(pawflow_relay._host_cli_runtime, docs/RELAY_CLI_EXECUTION_PLAN.md,
+section 6). This module is the single copy both sides import.
 """
 
 from __future__ import annotations
 
 import re
-from typing import Iterable, List, Sequence
+from typing import Dict, Iterable, List, Mapping, Sequence
 
 
 class RuntimePolicyError(PermissionError):
@@ -22,6 +24,8 @@ class RuntimePolicyError(PermissionError):
 
 _VERBS = frozenset({"run", "exec", "cp", "inspect", "rm", "ps", "image",
                     "logs", "kill"})
+# Verbs that address an existing container: the relay checks its labels.
+TARGET_VERBS = frozenset({"exec", "cp", "inspect", "rm", "logs", "kill"})
 _IMAGE_SUBVERBS = frozenset({"inspect"})
 _SPAWNED_LABEL = "org.pawflow.spawned=1"
 _SERVER_LABEL = "org.pawflow.server-id="
@@ -45,6 +49,50 @@ _RUN_VALUE_FLAGS = frozenset({
 _ALLOWED_SECURITY_OPTS = frozenset({"apparmor=unconfined"})
 _RUN_BOOL_FLAGS = frozenset({"-d", "--detach", "--rm", "--init", "-i", "-t",
                              "-it", "--interactive", "--tty"})
+# `docker exec` options that take a value.
+_EXEC_VALUE_FLAGS = frozenset({"-u", "--user", "-e", "--env", "-w",
+                               "--workdir", "--env-file", "--detach-keys"})
+
+
+def target_names(args: Sequence[str]) -> List[str]:
+    """Every existing container a Docker argv addresses (none for `run`)."""
+    args = list(args)
+    if not args:
+        return []
+    verb, rest = args[0], args[1:]
+    if verb == "exec":
+        i = 0
+        while i < len(rest):
+            arg = rest[i]
+            if not arg.startswith("-"):
+                return [arg]
+            i += 2 if arg in _EXEC_VALUE_FLAGS else 1
+        return []
+    if verb == "cp":
+        return [arg.split(":", 1)[0] for arg in rest
+                if ":" in arg and not arg.startswith("/") and not (
+                    len(arg) > 2 and arg[1] == ":" and arg[2] in "\\/")]
+    if verb in ("inspect", "rm", "kill", "logs"):
+        # `inspect -f FORMAT NAME`: the format is a flag value.
+        skip = rest.index("-f") + 1 if verb == "inspect" and "-f" in rest else -1
+        return [a for j, a in enumerate(rest)
+                if not a.startswith("-") and j != skip]
+    return []
+
+
+def container_name_of(args: Sequence[str]) -> str:
+    """The container a Docker argv addresses ('' when none)."""
+    args = list(args)
+    if args and args[0] == "run":
+        rest = args[1:]
+        for i, arg in enumerate(rest):
+            if arg == "--name" and i + 1 < len(rest):
+                return rest[i + 1]
+            if arg.startswith("--name="):
+                return arg.split("=", 1)[1]
+        return ""
+    names = target_names(args)
+    return names[-1] if names else ""
 
 
 def _split_flag(arg: str):
@@ -181,4 +229,38 @@ def validate_docker_args(args: Iterable[str], *, server_id: str,
             if ":" in arg and arg.split(":", 1)[1].startswith("/"):
                 continue
             raise RuntimePolicyError("docker cp paths must be absolute")
+    if verb == "ps" and not _filters_on_spawned_label(args[1:]):
+        raise RuntimePolicyError(
+            "docker ps must filter on the PawFlow spawned label")
     return args
+
+
+def _filters_on_spawned_label(args: Sequence[str]) -> bool:
+    wanted = f"label={_SPAWNED_LABEL}"
+    for i, arg in enumerate(args):
+        if arg == "--filter" and i + 1 < len(args) and args[i + 1] == wanted:
+            return True
+        if arg == f"--filter={wanted}":
+            return True
+    return False
+
+
+def target_labels_ok(labels: object, server_id: str) -> bool:
+    """Whether a container's labels mark it as spawned by ``server_id``."""
+    if not isinstance(labels, dict) or not server_id:
+        return False
+    return (labels.get("org.pawflow.spawned") == "1"
+            and labels.get("org.pawflow.server-id") == server_id)
+
+
+def env_names(args: Sequence[str]) -> List[str]:
+    """Names passed as bare `-e NAME` (value taken from the environment)."""
+    names: List[str] = []
+    for i, arg in enumerate(args):
+        if arg in ("-e", "--env") and i + 1 < len(args) and "=" not in args[i + 1]:
+            names.append(args[i + 1])
+    return names
+
+
+def pick_env(env: Mapping[str, str], names: Sequence[str]) -> Dict[str, str]:
+    return {name: str(env[name]) for name in names if name in env}

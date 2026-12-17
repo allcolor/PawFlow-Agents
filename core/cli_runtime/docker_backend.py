@@ -2,9 +2,10 @@
 
 Pools call ``backend.run(args)`` instead of
 ``subprocess.run(docker_cmd() + args)``. The local backend is exactly that;
-the relay backend validates the argv (``core.cli_runtime.policy``) and runs
-``docker <args>`` on the relay host through its host helper
-(``exec`` with an argv, no shell). A container started through one backend
+the relay backend validates the argv (``pawflow_relay.cli_runtime_policy``)
+and sends it to the relay host helper's ``cli_runtime`` action, which
+validates it again and runs ``docker <args>`` without a shell
+(``pawflow_relay._host_cli_runtime``). A container started through one backend
 is always controlled through the same one: pools keep the backend on the
 container state.
 """
@@ -13,9 +14,13 @@ from __future__ import annotations
 
 import logging
 import subprocess  # nosec B404 - Docker process control is this module's job.
-from typing import Dict, List, Mapping, Optional, Protocol, Sequence
+from typing import Mapping, Optional, Protocol, Sequence
 
-from core.cli_runtime.policy import validate_docker_args
+from pawflow_relay.cli_runtime_policy import (  # noqa: F401 - re-exported
+    env_names,
+    pick_env,
+    validate_docker_args,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -98,9 +103,9 @@ class RelayDockerBackend:
         if input is not None:
             raise ValueError("stdin is not supported on a relay execution host")
         self._require_connected()
-        result = self._relay.exec_argv(
-            ".", ["docker", *argv], timeout=timeout,
-            env=dict(env or {}), local=True)
+        result = self._relay.cli_runtime(
+            argv, server_id=self._server_id, timeout=timeout,
+            env=dict(env or {}))
         if not isinstance(result, dict):
             raise RelayRuntimeUnavailable(
                 f"execution relay '{self.relay_id}' returned no result")
@@ -119,7 +124,7 @@ class RelayDockerBackend:
     def write_file(self, path: str, data: bytes) -> None:
         """Write a file on the relay host (staging for `docker cp`)."""
         self._require_connected()
-        from core.cli_runtime.policy import normalize_host_path
+        from pawflow_relay.cli_runtime_policy import normalize_host_path
         target = normalize_host_path(path)
         if not any(target.startswith(normalize_host_path(root) + "/")
                    for root in self._mount_roots):
@@ -128,16 +133,3 @@ class RelayDockerBackend:
 
     def __repr__(self) -> str:
         return f"RelayDockerBackend({self.relay_id!r})"
-
-
-def env_names(args: Sequence[str]) -> List[str]:
-    """Names passed as bare `-e NAME` (value taken from the environment)."""
-    names: List[str] = []
-    for i, arg in enumerate(args):
-        if arg in ("-e", "--env") and i + 1 < len(args) and "=" not in args[i + 1]:
-            names.append(args[i + 1])
-    return names
-
-
-def pick_env(env: Mapping[str, str], names: Sequence[str]) -> Dict[str, str]:
-    return {name: str(env[name]) for name in names if name in env}

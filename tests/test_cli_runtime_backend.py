@@ -16,6 +16,8 @@ from core.cli_runtime.docker_backend import env_names, pick_env
 ROOTS = ("/srv/pawflow-sessions", "/home/u/project")
 LABELS = ["--label", "org.pawflow.spawned=1",
           "--label", "org.pawflow.server-id=srv1"]
+PS = ["ps", "-a", "--filter", "label=org.pawflow.spawned=1",
+      "--format", "{{.Names}}"]
 
 
 def _run(*extra, image="pawflow-claude-code:latest"):
@@ -94,6 +96,7 @@ def test_run_requires_labels_and_an_allowed_image():
 @pytest.mark.parametrize("args", [
     ["system", "prune"], ["image", "rm", "x"], ["build", "."], [],
     ["exec", "--privileged", "pf-x", "sh"], ["cp", "relative", "pf-x:/a"],
+    ["ps"], ["ps", "-a", "--filter", "label=other=1"],
 ])
 def test_other_verbs_are_refused(args):
     with pytest.raises(RuntimePolicyError):
@@ -104,7 +107,8 @@ def test_container_verbs_are_allowed():
     for args in (["exec", "--user", "1000:1000", "pf-x", "tmux", "ls"],
                  ["inspect", "-f", "{{.State.Running}}", "pf-x"],
                  ["rm", "-f", "pf-x"], ["image", "inspect", "img"],
-                 ["cp", "/srv/pawflow-sessions/a", "pf-x:/opt/a"]):
+                 ["cp", "/srv/pawflow-sessions/a", "pf-x:/opt/a"], PS,
+                 ["ps", "--filter=label=org.pawflow.spawned=1"]):
         assert _check(args) == args
 
 
@@ -118,8 +122,8 @@ class FakeRelay:
     def is_connected(self):
         return self.connected
 
-    def exec_argv(self, path, argv, timeout=None, env=None, local=False):
-        self.calls.append((path, argv, timeout, env, local))
+    def cli_runtime(self, argv, *, server_id, timeout=None, env=None):
+        self.calls.append((argv, server_id, timeout, env))
         return self.result
 
     def write_file(self, path, content, local=False):
@@ -138,9 +142,8 @@ def test_relay_backend_runs_docker_on_the_host():
         env={"A": "1"})
     assert isinstance(result, subprocess.CompletedProcess)
     assert result.returncode == 0 and result.stdout == "true\n"
-    assert relay.calls == [(".", ["docker", "inspect", "-f",
-                                  "{{.State.Running}}", "pf-x"], 5,
-                            {"A": "1"}, True)]
+    assert relay.calls == [(["inspect", "-f", "{{.State.Running}}", "pf-x"],
+                            "srv1", 5, {"A": "1"})]
 
 
 def test_relay_backend_validates_before_sending():
@@ -152,19 +155,19 @@ def test_relay_backend_validates_before_sending():
 
 def test_disconnected_relay_never_falls_back():
     with pytest.raises(RelayRuntimeUnavailable, match="not connected"):
-        _backend(FakeRelay(connected=False)).run(["ps"])
+        _backend(FakeRelay(connected=False)).run(PS)
 
 
 def test_relay_error_without_returncode_is_unavailable():
     relay = FakeRelay(result={"ok": False, "error": "local=True refused"})
     with pytest.raises(RelayRuntimeUnavailable, match="refused"):
-        _backend(relay).run(["ps"])
+        _backend(relay).run(PS)
 
 
 def test_relay_stdin_is_refused_and_staging_is_confined():
     backend = _backend(FakeRelay())
     with pytest.raises(ValueError):
-        backend.run(["ps"], input="x")
+        backend.run(PS, input="x")
     with pytest.raises(PermissionError):
         backend.write_file("/etc/passwd", b"x")
     backend.write_file("/srv/pawflow-sessions/stage/a.py", b"x")

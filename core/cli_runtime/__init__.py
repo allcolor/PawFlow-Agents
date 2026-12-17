@@ -10,4 +10,7 @@ from core.cli_runtime.docker_backend import (  # noqa: F401
     RelayRuntimeUnavailable,
     local_backend,
 )
-from core.cli_runtime.policy import RuntimePolicyError, validate_docker_args  # noqa: F401
+from pawflow_relay.cli_runtime_policy import (  # noqa: F401
+    RuntimePolicyError,
+    validate_docker_args,
+)

@@ -133,7 +133,8 @@ class _RelayHostHelperMixin:
             denial = "Remote desktop is disabled; requires allow_remote_desktop"
         elif action in ("open_local_terminal", "write_terminal", "resize_terminal",
                         "close_terminal", "start_local_code_server", "exec", "exec_stream",
-                        "claude_auth_login", "codex_auth_login", "gemini_auth_login"):
+                        "claude_auth_login", "codex_auth_login", "gemini_auth_login",
+                        "cli_runtime"):
             permitted = self.allow_local and self.allow_exec
             denial = "Host action requires allow_local and allow_exec"
         else:
@@ -163,6 +164,18 @@ class _RelayHostHelperMixin:
                 result = handle_action(action, req)
                 resp = json_line_dumps({"type": "result", "data": result}) + "\n"
             except Exception as exc:
+                resp = json.dumps({"type": "error", "error": str(exc)}) + "\n"
+            conn.sendall(resp.encode("utf-8"))
+
+        elif action == "cli_runtime":
+            # Docker commands of PawFlow's relay-hosted CLI containers, checked
+            # here again (pawflow_relay._host_cli_runtime).
+            from pawflow_relay._host_cli_runtime import run_cli_runtime
+            try:
+                result = run_cli_runtime(req)
+                resp = json_line_dumps({"type": "result", "data": result}) + "\n"
+            except Exception as exc:
+                self._log(f"[HostHelper] cli_runtime refused: {exc}")
                 resp = json.dumps({"type": "error", "error": str(exc)}) + "\n"
             conn.sendall(resp.encode("utf-8"))
 

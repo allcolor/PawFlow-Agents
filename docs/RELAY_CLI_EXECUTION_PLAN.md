@@ -7,8 +7,9 @@ reverse tunnel, in-container session view); `claude-code-interactive`,
 `cli_execution_relay`, and their webchat terminal is a relay host terminal
 limited to `docker exec -it --user <uid:gid> pf-<name> tmux attach -t
 pawflow` (`pawflow-agy` for Antigravity). Hosted MCP agents (`hosted_*`)
-also run on a relay. Not yet: the stream providers and
-the relay-side `cli_runtime` policy action. Orphans of a previous server run are removed from the relay
+also run on a relay. Every Docker command reaches the relay through its
+`cli_runtime` host action, which re-checks the policy itself (section 6).
+Not yet: the stream providers. Orphans of a previous server run are removed from the relay
 when the next container starts there. Decision 2026-12-17 (Quentin): run the CLI provider
 containers on a relay's host instead of the PawFlow server, starting with a
 small slice compatible with the full design in
@@ -138,6 +139,16 @@ empty directory.
 
 ## 6. Host helper policy (`cli_runtime` action)
 
+Implemented: `pawflow_relay/_host_cli_runtime.py`, policy in
+`pawflow_relay/cli_runtime_policy.py` (the single copy the server's
+`RelayDockerBackend` and the relay both import). The server sends
+`cli_runtime {argv, server_id, env, timeout}` with `local=true`; the host
+helper accepts it only with `--allow-local --allow-exec`, validates the
+argv again and runs `docker <argv>` without a shell, with only the
+variables the argv names (`-e NAME`). On the relay no bind mount is
+accepted at all (`mount_roots=()`): relay-hosted containers mount their
+session view themselves (section 5).
+
 The helper never runs a shell. It accepts an argv whose first element is a
 Docker verb from an allowlist and validates it:
 
@@ -148,9 +159,12 @@ Docker verb from an allowlist and validates it:
   roots and the skill/filestore views; refuses `--privileged`, `--pid`,
   `--network host`, `--device` other than `/dev/fuse`, `--cap-add` other
   than `SYS_ADMIN`, `-v /var/run/docker.sock`.
-- `exec`, `cp`, `inspect`, `rm`, `logs`: the target container must carry
-  this server's labels (checked with `docker inspect` first).
-- `ps`/`image inspect`: read-only, filtered on PawFlow labels.
+- `exec`, `cp`, `inspect`, `rm`, `logs`, `kill`: every target container
+  must carry `org.pawflow.spawned=1` and this server's
+  `org.pawflow.server-id` (checked with `docker inspect` first); otherwise
+  the command is not run and returns exit code 1.
+- `ps` must filter on `label=org.pawflow.spawned=1`; `image inspect` is
+  read-only.
 
 Every action is logged by the relay with its argv (secrets come as `-e NAME`
 references, values in the request environment, never in argv).

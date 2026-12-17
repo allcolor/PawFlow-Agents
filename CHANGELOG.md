@@ -6,6 +6,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **Relay Desktop builds the CLI image.** A *Build CLI Image* button on the
+  home panel builds `pawflow-claude-code:latest` on the relay host for
+  `cli_execution_relay`, with no bash or npm needed on the machine (Windows
+  included). The home panel shows whether the image is present. A container
+  that fails to start on a relay because the image is missing now says how
+  to build it.
+- **Relay Desktop starts at login and reconnects relays.** *Start at login*
+  launches the app hidden in the tray. *Reconnect relays on launch* connects
+  again the relays that were connected before a quit, reboot or crash. A relay
+  that drops is restarted with a growing delay (5 s up to 60 s). Only one app
+  instance runs per user.
+
+### Changed
+
+- **Relay Desktop layout.** The sidebar, the detail panel and the logs scroll
+  inside the window. The sidebar width and the logs height can be dragged and
+  are remembered.
+
 ## [1.0.0-beta.343] — 2026-12-17
 
 ### Added

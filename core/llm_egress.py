@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from typing import Callable, Dict, Iterable, Optional
 
 _TOKEN_DOMAIN = b"llm-egress-proxy"
-_TOKEN_VERSION = "v1"
+_TOKEN_VERSION = "v1"  # nosec B105 - token format version, not a secret.
 PROXY_USERNAME = "pawflow"
 
 

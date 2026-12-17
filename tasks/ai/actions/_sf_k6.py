@@ -18,6 +18,38 @@ from tasks.ai.actions._sf_routes import (
 
 logger = logging.getLogger(__name__)
 
+
+def _open_relay_attach_terminal(flowfile, backend, *, user_id: str,
+                                user_spec: str, container: str,
+                                tmux_session: str):
+    """Open the host terminal of the relay running ``container``.
+
+    A relay-hosted container's tmux lives on the relay host: a host terminal
+    of that relay attaches to it (the host helper accepts only this command,
+    see pawflow_relay._relay_runtime_tunnel.validate_attach_argv).
+    """
+    from services.terminal_proxy import register_terminal
+    relay_svc = backend._relay
+    relay_id = getattr(backend, "relay_id", "")
+    opened = relay_svc._request(
+        "open_local_terminal", cols=220, rows=50,
+        argv=["docker", "exec", "-it", "--user", user_spec,
+              container, "tmux", "attach", "-t", tmux_session])
+    session_id = (opened.get("session_id", "")
+                  if isinstance(opened, dict) else str(opened))
+    term_token = register_terminal(
+        session_id, relay_id, relay_service=relay_svc,
+        owner_user_id=user_id,
+        login_session_id=flowfile.get_attribute("auth.session_id") or "")
+    _ensure_terminal_routes(flowfile)
+    flowfile.set_content(json.dumps({
+        "ok": True, "session_id": session_id, "token": term_token,
+        "relay_id": relay_id, "container": container,
+        "fixed_cols": 220, "fixed_rows": 50,
+    }).encode())
+    return [flowfile]
+
+
 def _handle_sf_k6(self, action, body, store, user_id, flowfile, _helpers):
     """service_flow cluster _sf_k6. Returns result or _UNHANDLED."""
     (_find_relay_svc, _audio_lookup_token, _get_server_relay_container_ip,
@@ -219,30 +251,10 @@ def _handle_sf_k6(self, action, body, store, user_id, flowfile, _helpers):
             from core.cli_runtime.registry import backend_for
             _relay_backend = backend_for(state.name)
             if _relay_backend is not None:
-                # A relay-hosted container's tmux lives on the relay host: a
-                # host terminal of that relay attaches to it (the host helper
-                # accepts only this command, see
-                # pawflow_relay._relay_runtime_tunnel.validate_attach_argv).
-                from services.terminal_proxy import register_terminal
-                _relay_svc = _relay_backend._relay
-                _relay_id = getattr(_relay_backend, "relay_id", "")
-                _opened = _relay_svc._request(
-                    "open_local_terminal", cols=220, rows=50,
-                    argv=["docker", "exec", "-it", "--user", pool._user_spec(),
-                          state.name, "tmux", "attach", "-t", "pawflow"])
-                _session_id = (_opened.get("session_id", "")
-                               if isinstance(_opened, dict) else str(_opened))
-                _term_token = register_terminal(
-                    _session_id, _relay_id, relay_service=_relay_svc,
-                    owner_user_id=user_id,
-                    login_session_id=flowfile.get_attribute("auth.session_id") or "")
-                _ensure_terminal_routes(flowfile)
-                flowfile.set_content(json.dumps({
-                    "ok": True, "session_id": _session_id, "token": _term_token,
-                    "relay_id": _relay_id, "container": state.name,
-                    "fixed_cols": 220, "fixed_rows": 50,
-                }).encode())
-                return [flowfile]
+                return _open_relay_attach_terminal(
+                    flowfile, _relay_backend, user_id=user_id,
+                    user_spec=pool._user_spec(), container=state.name,
+                    tmux_session="pawflow")
             terminal_kind = (
                 "hmcp" if isinstance(pool, HostedMcpPool)
                 else "codexi" if isinstance(pool, CodexInteractivePool)
@@ -420,6 +432,13 @@ finally:
                     "error": f"No live Antigravity tmux session for agent '{agent_name}'"
                 }).encode())
                 return [flowfile]
+            from core.cli_runtime.registry import backend_for
+            _relay_backend = backend_for(state.name)
+            if _relay_backend is not None:
+                return _open_relay_attach_terminal(
+                    flowfile, _relay_backend, user_id=user_id,
+                    user_spec=user_spec, container=state.name,
+                    tmux_session="pawflow-agy")
 
             session_id = f"agy_term_{uuid.uuid4().hex[:12]}"
             cols, rows = 220, 50

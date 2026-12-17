@@ -11,7 +11,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 import hashlib
 import logging
-import subprocess  # nosec B404 - Docker/tmux process control is this module's job.
 import time
 
 
@@ -32,6 +31,13 @@ def docker_cmd():
     after this mixin was split out."""
     import core.antigravity_observer_pool as _pool
     return _pool.docker_cmd()
+
+
+def _docker(cmd, **kwargs):
+    """Docker command routed to the relay host of a relay-bound container
+    (core.antigravity_observer_pool._docker)."""
+    import core.antigravity_observer_pool as _pool
+    return _pool._docker(cmd, **kwargs)
 
 
 class _AntigravityInputMixin:
@@ -214,7 +220,7 @@ class _AntigravityInputMixin:
 
     def _cancel_copy_mode(self, state: AntigravityObserverSession) -> None:
         try:
-            subprocess.run(  # nosec B603
+            _docker(  # nosec B603
                 docker_cmd() + ["exec", "--user", self._user_spec(), state.name,
                                 "tmux", "send-keys", "-t", self._TMUX_TARGET, "-X", "cancel"],
                 capture_output=True, timeout=5)
@@ -237,7 +243,7 @@ class _AntigravityInputMixin:
         if not self._is_alive(state.name):
             return ""
         start = f"-{max(1, int(lines or 80))}"
-        r = subprocess.run(  # nosec B603
+        r = _docker(  # nosec B603
             docker_cmd() + ["exec", "--user", self._user_spec(), state.name,
                             "tmux", "capture-pane", "-pt", self._TMUX_TARGET,
                             "-S", start],
@@ -253,7 +259,7 @@ class _AntigravityInputMixin:
         if not self._is_alive(state.name):
             state.last_error = f"Container {state.name} is not running"
             return False
-        r = subprocess.run(  # nosec B603
+        r = _docker(  # nosec B603
             docker_cmd() + ["exec", "--user", self._user_spec(), state.name,
                             "tmux", "send-keys", "-t", self._TMUX_TARGET, *keys],
             capture_output=True, timeout=10)
@@ -263,7 +269,7 @@ class _AntigravityInputMixin:
         return True
 
     def _load_buffer(self, state: AntigravityObserverSession, text: str) -> bool:
-        r = subprocess.run(  # nosec B603
+        r = _docker(  # nosec B603
             docker_cmd() + ["exec", "-i", "--user", self._user_spec(), state.name,
                             "tmux", "load-buffer", "-"],
             input=(text or "").encode("utf-8"), capture_output=True, timeout=15)
@@ -273,7 +279,7 @@ class _AntigravityInputMixin:
         return True
 
     def _paste_buffer(self, state: AntigravityObserverSession) -> bool:
-        r = subprocess.run(  # nosec B603
+        r = _docker(  # nosec B603
             docker_cmd() + ["exec", "--user", self._user_spec(), state.name,
                             "tmux", "paste-buffer", "-p", "-t", self._TMUX_TARGET],
             capture_output=True, timeout=10)

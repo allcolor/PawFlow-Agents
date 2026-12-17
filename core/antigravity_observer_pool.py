@@ -22,7 +22,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Optional
 
 import core.paths as _paths
-from core._cci_pool_spawn import OBSERVATION_HOOK_TIMEOUT_SECONDS
+from core._cci_pool_spawn import (
+    OBSERVATION_HOOK_TIMEOUT_SECONDS,
+    _InteractiveContainerSpawnMixin as _CciSpawn,
+)
 from core.apparmor import apparmor_security_opts
 from core.cc_interactive_certs import ca_private_key_is_host_only, generate_leaf
 from core.docker_utils import (
@@ -45,6 +48,19 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
+
+
+def _docker(cmd, **kwargs):
+    """``subprocess.run(cmd)`` for a docker command, on the relay host when
+    the container it names was started there (core/cli_runtime/registry)."""
+    from core.cli_runtime.registry import docker_run
+    prefix = docker_cmd()
+    return docker_run(
+        list(cmd[len(prefix):]),
+        lambda args, **kw: subprocess.run(prefix + args, **kw),  # nosec B603
+        **kwargs)
+
+
 from core._antigravity_base import (  # noqa: F401,E402
     ANTIGRAVITY_BACKEND_HOST,
     AntigravityObserverSession,
@@ -318,6 +334,9 @@ class AntigravityObserverPool(_AntigravityManualIngestMixin, _AntigravityInputMi
         wanted_mode = managed_mcp_observation_mode(provider)
         if getattr(state, "egress", "") != cls._egress_signature(client):
             return False
+        if (getattr(state, "execution_relay", "")
+                != _CciSpawn._execution_relay_ref(client)):
+            return False
         if wanted_mode == MITM_OBSERVATION_MODE:
             return getattr(state, "observation_mode",
                            MITM_OBSERVATION_MODE) == MITM_OBSERVATION_MODE
@@ -342,6 +361,13 @@ class AntigravityObserverPool(_AntigravityManualIngestMixin, _AntigravityInputMi
         managed = observation_mode == MANAGED_MCP_OBSERVATION_MODE
         provider = self._client_provider(client) or "antigravity-interactive"
         spec = managed_mcp_spec(provider) if managed else None
+        # Relay execution (docs/RELAY_CLI_EXECUTION_PLAN.md): resolved first,
+        # so a missing relay fails before any credential is written.
+        relay_rt = (_CciSpawn._relay_runtime(
+            client, user_id, conversation_id, agent_name, view="antigravity")
+            if client is not None else None)
+        if relay_rt is not None:
+            relay_rt.prepare()
         if client is None:
             from core.llm_client import LLMClient
             setup_client = LLMClient(provider="gemini", config={"provider": "gemini"})
@@ -353,7 +379,9 @@ class AntigravityObserverPool(_AntigravityManualIngestMixin, _AntigravityInputMi
         setup_client._agent_name = agent_name
         try:
             setup_client._gemini_setup_credentials(workdir)
-            self._write_antigravity_config(setup_client, workdir, user_id, conversation_id, agent_name, model)
+            self._write_antigravity_config(
+                setup_client, workdir, user_id, conversation_id, agent_name,
+                model, relay_runtime=relay_rt)
         finally:
             if client is not None:
                 setup_client._agent_service = original_agent_service
@@ -376,6 +404,11 @@ class AntigravityObserverPool(_AntigravityManualIngestMixin, _AntigravityInputMi
         egress_proxy = (proxy_url(user_id, conversation_id, egress,
                                   for_container=True)
                         if egress and not managed else "")
+        if relay_rt is not None:
+            # The container reaches PawFlow through the relay's tunnel.
+            egress_env = {key: relay_rt.runtime_url(str(value))
+                          for key, value in egress_env.items()}
+            egress_proxy = relay_rt.runtime_url(egress_proxy)
         cli_environment = shell_cli_environment(
             setup_client, managed=egress_env, user_id=user_id,
             conversation_id=conversation_id)
@@ -412,6 +445,8 @@ class AntigravityObserverPool(_AntigravityManualIngestMixin, _AntigravityInputMi
             host_ip = get_host_ip()
             event_url = event_url.replace(
                 "localhost", host_ip).replace("127.0.0.1", host_ip)
+            if relay_rt is not None:
+                event_url = relay_rt.runtime_url(event_url)
             session_token = uuid.uuid4().hex
             event_service.register_session(
                 session_token, user_id=user_id,
@@ -437,7 +472,8 @@ class AntigravityObserverPool(_AntigravityManualIngestMixin, _AntigravityInputMi
         try:
             name = self._spawn_container(
                 user_id=user_id, conversation_id=conversation_id,
-                agent_name=agent_name, intercept=not managed)
+                agent_name=agent_name, intercept=not managed,
+                relay_runtime=relay_rt)
         except Exception:
             _unregister_failed_managed_session()
             raise
@@ -453,7 +489,7 @@ class AntigravityObserverPool(_AntigravityManualIngestMixin, _AntigravityInputMi
                 name=name, container_workdir=physical_workdir,
                 cli_environment=cli_environment, hook_env=hook_env)
         except Exception:
-            subprocess.run(docker_cmd() + ["rm", "-f", name], capture_output=True, timeout=15)  # nosec B603
+            _docker(docker_cmd() + ["rm", "-f", name], capture_output=True, timeout=15)  # nosec B603
             _unregister_failed_managed_session()
             raise
 
@@ -471,6 +507,8 @@ class AntigravityObserverPool(_AntigravityManualIngestMixin, _AntigravityInputMi
         state.launch_revision = MANAGED_MCP_LAUNCH_REVISION if managed else ""
         state.session_token = session_token
         state.egress = signature(egress)
+        state.execution_relay = _CciSpawn._execution_relay_ref(client)
+        state.runtime_id = relay_rt.runtime_id if relay_rt is not None else ""
         return state
 
     # Documented Antigravity hook events (https://antigravity.google/docs/hooks):
@@ -520,8 +558,13 @@ class AntigravityObserverPool(_AntigravityManualIngestMixin, _AntigravityInputMi
         return hooks
 
     def _write_antigravity_config(self, client: "LLMClient", workdir: str, user_id: str,
-                                  conversation_id: str, agent_name: str, model: str) -> None:
+                                  conversation_id: str, agent_name: str, model: str,
+                                  relay_runtime=None) -> None:
         mcp_servers, _internal_token = client._gemini_acp_mcp_servers(user_id, conversation_id, agent_name)
+        if relay_runtime is not None:
+            # The MCP bridge reaches PawFlow through the relay's tunnel.
+            mcp_servers = json.loads(relay_runtime.runtime_url(
+                json.dumps(mcp_servers)))
         client._gemini_acp_write_settings(
             workdir, model=model or "", effort="", thinking_budget=0,
             temperature=0.7, max_tokens=0, mcp_servers=mcp_servers,
@@ -665,11 +708,17 @@ class AntigravityObserverPool(_AntigravityManualIngestMixin, _AntigravityInputMi
         return {}
 
     def _spawn_container(self, *, user_id: str, conversation_id: str, agent_name: str,
-                         intercept: bool = True) -> str:
+                         intercept: bool = True, relay_runtime=None) -> str:
         self._base_dir().mkdir(parents=True, exist_ok=True)
         project_root = Path(__file__).resolve().parents[1]
-        sessions_host = translate_path(to_host_path(str(self._base_dir().resolve())))
-        mounts = ["-v", f"{sessions_host}:/cc_sessions_host"]
+        if relay_runtime is not None:
+            # On a relay host nothing is bind-mounted from the server: the
+            # container mounts the Antigravity session view itself
+            # (relay_runtime.start_session_view, view "antigravity").
+            mounts = []
+        else:
+            sessions_host = translate_path(to_host_path(str(self._base_dir().resolve())))
+            mounts = ["-v", f"{sessions_host}:/cc_sessions_host"]
         runtime_files = [
             (project_root / "tools" / "mcp_bridge.py", "/opt/pawflow/mcp_bridge.py"),
             (project_root / "core" / "tool_json.py", "/opt/pawflow/tool_json.py"),
@@ -697,6 +746,8 @@ class AntigravityObserverPool(_AntigravityManualIngestMixin, _AntigravityInputMi
         host_redirect = (
             ["--add-host", f"{ANTIGRAVITY_BACKEND_HOST}:127.0.0.1"]
             if intercept else [])
+        placement = (relay_runtime.run_args() if relay_runtime is not None
+                     else apparmor_security_opts(image))
         run_args = [
             "-d", "--rm", "--name", name, "--init",
             *pawflow_container_labels("antigravity-observer"),
@@ -704,7 +755,7 @@ class AntigravityObserverPool(_AntigravityManualIngestMixin, _AntigravityInputMi
             *host_redirect,
             "--add-host", "host.docker.internal:host-gateway",
             "--cap-add", "SYS_ADMIN",
-            *apparmor_security_opts(image),
+            *placement,
             "--shm-size", "512m",
             "--tmpfs", "/tmp:rw,nosuid,size=512m",  # nosec B108 - Docker tmpfs mount target inside ephemeral container.
             "--user", "root",
@@ -712,18 +763,40 @@ class AntigravityObserverPool(_AntigravityManualIngestMixin, _AntigravityInputMi
             image,
             "infinity",
         ]
-        result = subprocess.run(docker_cmd() + ["run"] + run_args,  # nosec B603
-                                capture_output=True, text=True, timeout=30)
+        if relay_runtime is not None:
+            from core.cli_runtime import registry as _runtime_registry
+            _runtime_registry.bind(name, relay_runtime.backend,
+                                   on_release=relay_runtime.release)
+        result = _docker(docker_cmd() + ["run"] + run_args,  # nosec B603
+                         capture_output=True, text=True, timeout=30)
         if result.returncode != 0:
+            if relay_runtime is not None:
+                from core.cli_runtime import registry as _runtime_registry
+                _runtime_registry.unbind(name)
             raise RuntimeError(f"Failed to spawn Antigravity observer container: {result.stderr[:500]}")
-        self._copy_runtime_files(name, runtime_files, pkg_dir)
-        subprocess.run(docker_cmd() + ["exec", "--user", "root", name, "chronyd"],  # nosec B603
-                       capture_output=True, timeout=5)
+        if relay_runtime is None:
+            self._copy_runtime_files(name, runtime_files, pkg_dir)
+            _docker(docker_cmd() + ["exec", "--user", "root", name, "chronyd"],  # nosec B603
+                    capture_output=True, timeout=5)
+            return name
+        try:
+            relay_runtime.copy_in(
+                name, runtime_files,
+                packages=[(pkg_dir, "/opt/pawflow/pawflow_relay")])
+            _docker(docker_cmd() + ["exec", "--user", "root", name, "chronyd"],  # nosec B603
+                    capture_output=True, timeout=5)
+            user_slot = "/".join(self._physical_container_workdir(
+                user_id, conversation_id, agent_name).split("/")[:3])
+            relay_runtime.start_session_view(name, user_slot)
+        except Exception:
+            _docker(docker_cmd() + ["rm", "-f", name],  # nosec B603
+                    capture_output=True, timeout=15)
+            raise
         return name
 
     @staticmethod
     def _copy_runtime_files(name: str, files: list[tuple[Path, str]], pkg_dir: Path) -> None:
-        mkdir = subprocess.run(  # nosec B603
+        mkdir = _docker(  # nosec B603
             docker_cmd() + ["exec", "--user", "root", name, "mkdir", "-p", "/opt/pawflow"],
             capture_output=True, text=True, timeout=10)
         if mkdir.returncode != 0:
@@ -731,13 +804,13 @@ class AntigravityObserverPool(_AntigravityManualIngestMixin, _AntigravityInputMi
         for src, dst in files:
             if not src.exists():
                 continue
-            cp = subprocess.run(  # nosec B603
+            cp = _docker(  # nosec B603
                 docker_cmd() + ["cp", str(src), f"{name}:{dst}"],
                 capture_output=True, text=True, timeout=15)
             if cp.returncode != 0:
                 raise RuntimeError(f"Failed to copy {src.name} into Antigravity observer container: {cp.stderr[:300]}")
         if pkg_dir.is_dir():
-            cp = subprocess.run(  # nosec B603
+            cp = _docker(  # nosec B603
                 docker_cmd() + ["cp", str(pkg_dir), f"{name}:/opt/pawflow/pawflow_relay"],
                 capture_output=True, text=True, timeout=30)
             if cp.returncode != 0:
@@ -746,7 +819,7 @@ class AntigravityObserverPool(_AntigravityManualIngestMixin, _AntigravityInputMi
     def _install_ca(self, name: str, container_workdir: str) -> None:
         ca_path = f"{container_workdir}/.pawflow_ag/certs/pawflow-ca.crt"
         cmd = f"cp {shlex.quote(ca_path)} /usr/local/share/ca-certificates/pawflow-ag.crt && update-ca-certificates"
-        r = subprocess.run(docker_cmd() + ["exec", "--user", "root", name, "bash", "-lc", cmd],  # nosec B603
+        r = _docker(docker_cmd() + ["exec", "--user", "root", name, "bash", "-lc", cmd],  # nosec B603
                            capture_output=True, text=True, timeout=30)
         if r.returncode != 0:
             raise RuntimeError(f"Failed to install Antigravity observer CA: {r.stderr[:300]}")
@@ -784,7 +857,7 @@ class AntigravityObserverPool(_AntigravityManualIngestMixin, _AntigravityInputMi
             value = os.environ.get(key)
             if value:
                 env += ["-e", f"{key}={value}"]
-        r = subprocess.run(  # nosec B603
+        r = _docker(  # nosec B603
             docker_cmd() + ["exec", "-d", "--user", "root", *env, name,
                             "bash", "-lc",
                             f"exec python3 /opt/pawflow/ag_observer_proxy.py >> {shlex.quote(container_stderr)} 2>&1"],
@@ -834,7 +907,7 @@ class AntigravityObserverPool(_AntigravityManualIngestMixin, _AntigravityInputMi
             f"{drop_privs} tmux set-window-option -t pawflow-agy window-size manual 2>/dev/null || true; "
             f"{drop_privs} tmux set-window-option -t pawflow-agy aggressive-resize off 2>/dev/null || true)"
         )
-        r = subprocess.run(  # nosec B603
+        r = _docker(  # nosec B603
             docker_cmd() + ["exec", "--user", "root", name,
                             "setsid", "--wait", "unshare", "-m",
                             "--propagation", "unchanged", "--",
@@ -842,7 +915,7 @@ class AntigravityObserverPool(_AntigravityManualIngestMixin, _AntigravityInputMi
             capture_output=True, text=True, timeout=15)
         if r.returncode != 0:
             raise RuntimeError(f"Failed to start Antigravity tmux: {r.stderr[:500]}")
-        probe = subprocess.run(  # nosec B603
+        probe = _docker(  # nosec B603
             docker_cmd() + ["exec", "--user", self._user_spec(), name,
                             "tmux", "has-session", "-t", "pawflow-agy"],
             capture_output=True, text=True, timeout=10)
@@ -865,7 +938,7 @@ class AntigravityObserverPool(_AntigravityManualIngestMixin, _AntigravityInputMi
             "sleep 0.2; "
             "tmux send-keys -t pawflow-agy Escape"
         )
-        r = subprocess.run(  # nosec B603
+        r = _docker(  # nosec B603
             docker_cmd() + ["exec", "--user", self._user_spec(), name, "bash", "-lc", prime],
             capture_output=True, text=True, timeout=8)
         if r.returncode != 0:
@@ -886,7 +959,7 @@ class AntigravityObserverPool(_AntigravityManualIngestMixin, _AntigravityInputMi
     @staticmethod
     def _is_alive(name: str) -> bool:
         try:
-            result = subprocess.run(  # nosec B603
+            result = _docker(  # nosec B603
                 docker_cmd() + ["inspect", "-f", "{{.State.Running}}", name],
                 capture_output=True, text=True, timeout=5)
             return result.stdout.strip() == "true"
@@ -909,7 +982,7 @@ class AntigravityObserverPool(_AntigravityManualIngestMixin, _AntigravityInputMi
     def _tmux_is_alive(self, name: str) -> bool:
         """Whether the ``pawflow-agy`` tmux session still exists."""
         try:
-            result = subprocess.run(  # nosec B603
+            result = _docker(  # nosec B603
                 docker_cmd() + ["exec", "--user", self._user_spec(), name,
                                 "tmux", "has-session", "-t", "pawflow-agy"],
                 capture_output=True, text=True, timeout=5, check=False)
@@ -958,14 +1031,14 @@ class AntigravityObserverPool(_AntigravityManualIngestMixin, _AntigravityInputMi
 
     def kill(self, state: AntigravityObserverSession) -> None:
         state.manual_ingest_stop.set()
-        kill_result = subprocess.run(  # nosec B603
+        kill_result = _docker(  # nosec B603
             docker_cmd() + ["kill", "--signal=KILL", state.name],
             capture_output=True, timeout=10)
         if kill_result.returncode != 0 and self._is_alive(state.name):
             logger.warning(
                 "[antigravity-interactive] docker kill -9 failed for %s: %s",
                 state.name, self._command_error("docker kill -9", kill_result))
-        rm_result = subprocess.run(  # nosec B603
+        rm_result = _docker(  # nosec B603
             docker_cmd() + ["rm", "-f", state.name], capture_output=True, timeout=15)
         if rm_result.returncode != 0:
             logger.warning(

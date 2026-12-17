@@ -49,7 +49,8 @@ def test_requests_are_answered_for_the_token_user(monkeypatch):
     seen = {}
     monkeypatch.setattr(
         rt, "verify_runtime_token",
-        lambda token, runtime_id="": SimpleNamespace(user_id="alice")
+        lambda token, runtime_id="": SimpleNamespace(user_id="alice",
+                                                     view="sessions")
         if (token, runtime_id) == ("good", "rt-1") else None)
 
     def fake_handle(self, method, args):
@@ -77,6 +78,23 @@ def test_unknown_prefix_is_enosys():
     assert handlers.handle("tool.read", {})["error"] == "ENOSYS"
     with pytest.raises(ValueError):
         endpoint.RuntimeFsHandlers("")
+
+
+def test_session_views_map_to_fixed_roots(monkeypatch, tmp_path):
+    import core.paths as paths
+    for name in ("CLAUDE_SESSIONS_DIR", "CODEX_SESSIONS_DIR",
+                 "GEMINI_SESSIONS_DIR"):
+        monkeypatch.setattr(paths, name, tmp_path / name)
+    monkeypatch.setattr(paths, "RUNTIME_DIR", tmp_path / "rt")
+    union = endpoint.RuntimeFsHandlers("alice").for_method("sfs.getattr")
+    assert set(union._roots) == {"claude", "codex", "gemini"}
+    agy = endpoint.RuntimeFsHandlers("alice", "antigravity").for_method(
+        "sfs.getattr")
+    assert list(agy._roots) == ["antigravity"]
+    assert agy._roots["antigravity"][0] == (
+        tmp_path / "rt" / "sessions" / "antigravity-observer" / "alice")
+    with pytest.raises(ValueError):
+        endpoint.RuntimeFsHandlers("alice", "other")
 
 
 def test_mount_agent_websocket_handshake_and_register():

@@ -13,6 +13,8 @@ GOOD = ["docker", "exec", "-it", "--user", "1000:1000", "pf-srv1-cci-ab12",
 
 def test_attach_argv_accepts_only_the_pawflow_tmux_attach():
     assert validate_attach_argv(GOOD) == GOOD
+    agy = GOOD[:9] + ["pawflow-agy"]
+    assert validate_attach_argv(agy) == agy
 
 
 @pytest.mark.parametrize("index,value", [

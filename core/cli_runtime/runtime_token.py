@@ -2,8 +2,9 @@
 
 The container presents it to PawFlow (through the reverse runtime tunnel) to
 mount its session view (``/ws/runtime-fs``). It names exactly one runtime:
-its owner, conversation, agent, execution relay and an expiry. A runtime
-that is stopped is revoked, so a copied token dies with its container.
+its owner, conversation, agent, execution relay, the session view it may
+mount (``VIEWS``) and an expiry. A runtime that is stopped is revoked, so a
+copied token dies with its container.
 """
 
 from __future__ import annotations
@@ -21,6 +22,12 @@ _TOKEN_DOMAIN = "pawflow-cli-runtime-token-v1"  # nosec B105 - key-derivation la
 _TOKEN_VERSION = "rt1"  # nosec B105 - token format version, not a secret.
 DEFAULT_TTL_SECONDS = 7 * 24 * 3600
 
+# Session views a runtime may mount. The server maps each name to fixed
+# roots (services.runtime_fs_endpoint); no path ever comes from the token.
+#   sessions    - union of the Claude/Codex/Gemini CLI session slots
+#   antigravity - the Antigravity pool's session tree
+VIEWS = ("sessions", "antigravity")
+
 _revoked: Set[str] = set()
 _revoked_lock = threading.Lock()
 
@@ -33,6 +40,7 @@ class RuntimeClaims:
     agent_name: str
     relay_id: str
     expires_at: float
+    view: str = "sessions"
 
 
 def _b64(data: bytes) -> str:
@@ -50,16 +58,19 @@ def _signing_key() -> bytes:
 
 def mint_runtime_token(*, runtime_id: str, user_id: str, conv_id: str,
                        agent_name: str, relay_id: str,
+                       view: str = "sessions",
                        ttl_seconds: float = DEFAULT_TTL_SECONDS,
                        now: Optional[float] = None) -> str:
     for name, value in (("runtime_id", runtime_id), ("user_id", user_id),
                         ("relay_id", relay_id)):
         if not value:
             raise ValueError(f"runtime token requires {name}")
+    if view not in VIEWS:
+        raise ValueError(f"unknown runtime session view: {view!r}")
     expires = (time.time() if now is None else now) + float(ttl_seconds)
     body = _b64(json.dumps({
         "i": runtime_id, "u": user_id, "c": conv_id or "",
-        "a": agent_name or "", "r": relay_id, "e": int(expires),
+        "a": agent_name or "", "r": relay_id, "v": view, "e": int(expires),
     }, separators=(",", ":"), sort_keys=True).encode("utf-8"))
     signed = f"{_TOKEN_VERSION}.{body}"
     sig = hmac.new(_signing_key(), signed.encode("ascii"), hashlib.sha256)
@@ -90,10 +101,14 @@ def verify_runtime_token(token: str, *, runtime_id: str = "",
         return None
     if not isinstance(data, dict) or not data.get("i") or not data.get("u"):
         return None
+    view = str(data.get("v") or "")
+    if view not in VIEWS:
+        return None
     claims = RuntimeClaims(
         runtime_id=str(data["i"]), user_id=str(data["u"]),
         conv_id=str(data.get("c") or ""), agent_name=str(data.get("a") or ""),
-        relay_id=str(data.get("r") or ""), expires_at=float(data.get("e") or 0))
+        relay_id=str(data.get("r") or ""), expires_at=float(data.get("e") or 0),
+        view=view)
     if claims.expires_at <= (time.time() if now is None else now):
         return None
     if runtime_id and claims.runtime_id != runtime_id:

@@ -2,11 +2,12 @@
 
 Status: **in progress** — steps 1-3 shipped (Docker routing and policy,
 reverse tunnel, in-container session view); `claude-code-interactive`,
-`cc_mcp`, `codex-interactive` and `codex_mcp` start on a relay through
+`cc_mcp`, `codex-interactive`, `codex_mcp`, `antigravity-interactive` and
+`agy_mcp` start on a relay through
 `cli_execution_relay`, and their webchat terminal is a relay host terminal
 limited to `docker exec -it --user <uid:gid> pf-<name> tmux attach -t
-pawflow`. Hosted MCP agents (`hosted_*`) also run on a relay. Not yet:
-Antigravity, the stream providers and
+pawflow` (`pawflow-agy` for Antigravity). Hosted MCP agents (`hosted_*`)
+also run on a relay. Not yet: the stream providers and
 the relay-side `cli_runtime` policy action. Orphans of a previous server run are removed from the relay
 when the next container starts there. Decision 2026-12-17 (Quentin): run the CLI provider
 containers on a relay's host instead of the PawFlow server, starting with a
@@ -114,6 +115,21 @@ The container then sees `/cc_sessions_host/<user>/<conv>/<agent>/...` as on
 the server; the CCI `mount --bind <user slot> /cc_sessions` and uid rules are
 unchanged. The view only contains the runtime owner's slots (existing `sfs`
 sandbox).
+
+The runtime token also names the **view** the container may mount, and the
+server maps that name to fixed roots (no path travels in the token or on
+the wire):
+
+| View | Roots served under `/cc_sessions_host/<user>` |
+|---|---|
+| `sessions` | union of the Claude/Codex/Gemini CLI session slots |
+| `antigravity` | the Antigravity pool tree (`runtime/sessions/antigravity-observer`) |
+
+Antigravity containers mount the `antigravity` view, so their workdir, the
+observer proxy log and its certificates live where the server already
+reads them; the proxy log written in the container reaches the server
+through the view. In MITM mode without egress, the backend IPs handed to
+the observer proxy are still resolved by the server.
 
 The mount agent writes a sentinel (`/run/pawflow-fs-ready`) once the three
 mounts answer; the pool waits for it before starting the CLI and fails the

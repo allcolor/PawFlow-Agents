@@ -27,10 +27,12 @@ _registered_on = None
 class RuntimeFsHandlers:
     """The three FS handlers of one runtime, created on first use."""
 
-    def __init__(self, user_id: str):
+    def __init__(self, user_id: str, view: str = "sessions"):
         if not user_id:
             raise ValueError("user_id is required")
         self.user_id = user_id
+        self.view = view
+        self._session_roots = session_view_roots(view)
         self._handlers = {}
 
     def for_method(self, method: str):
@@ -40,7 +42,8 @@ class RuntimeFsHandlers:
         if prefix not in self._handlers:
             if prefix == "sfs":
                 from services.relay_server_fs import RelayServerFs
-                self._handlers[prefix] = RelayServerFs(self.user_id)
+                self._handlers[prefix] = RelayServerFs(
+                    self.user_id, root_dirs=self._session_roots)
             elif prefix == "ffs":
                 from services.relay_filestore_fs import RelayFileStoreFs
                 self._handlers[prefix] = RelayFileStoreFs(self.user_id)
@@ -55,6 +58,19 @@ class RuntimeFsHandlers:
             return {"error": "ENOSYS", "errno": 38,
                     "message": f"unknown method prefix: {method!r}"}
         return handler.handle(method, args)
+
+
+def session_view_roots(view: str):
+    """The session roots of a runtime view (``runtime_token.VIEWS``).
+
+    None keeps RelayServerFs's default union of the CLI session slots.
+    """
+    if view == "sessions":
+        return None
+    if view == "antigravity":
+        from core.antigravity_observer_pool import AntigravityObserverPool
+        return {"antigravity": AntigravityObserverPool._base_dir()}
+    raise ValueError(f"unknown runtime session view: {view!r}")
 
 
 def ensure_runtime_fs_route() -> None:
@@ -108,7 +124,7 @@ async def serve(reader, writer, runtime_id: str) -> None:
         await _ws_send_frame(writer, json.dumps(
             {"type": "error", "error": "invalid runtime token"}).encode(), 0x01)
         return
-    handlers = RuntimeFsHandlers(claims.user_id)
+    handlers = RuntimeFsHandlers(claims.user_id, claims.view)
     attachments = AttachmentAssembler()
     send_lock = asyncio.Lock()
     tasks = set()

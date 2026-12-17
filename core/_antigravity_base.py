@@ -57,6 +57,10 @@ class AntigravityObserverSession:
     launch_revision: str = ""
     # core.llm_egress.signature of the service at launch ("" = direct).
     egress: str = ""
+    # cli_execution_relay of the service at launch ("" = server Docker) and
+    # the runtime id of a relay-hosted container (its session-view token).
+    execution_relay: str = ""
+    runtime_id: str = ""
     in_flight: int = 0
 
     @property

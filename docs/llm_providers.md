@@ -412,7 +412,8 @@ available on their matching managed provider. See the
 ### CLI containers on a relay host
 
 `cli_execution_relay` (shown for `claude-code-interactive`, `cc_mcp`,
-`codex-interactive` and `codex_mcp`)
+`codex-interactive`, `codex_mcp`, `antigravity-interactive`, `agy_mcp` and
+the hosted MCP providers)
 names a connected relay whose host runs the service's CLI containers with
 its own Docker (Linux, Windows/WSL or macOS; relay started with
 `--allow-local --allow-exec`, image `pawflow-claude-code` built there).

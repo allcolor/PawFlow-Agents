@@ -43,6 +43,8 @@ class RelayRuntime:
     token: str = ""
     tunnel_host: str = ""
     tunnel_port: int = 0
+    # Session view the container mounts (runtime_token.VIEWS).
+    view: str = "sessions"
 
     # -- setup ------------------------------------------------------------
 
@@ -65,7 +67,7 @@ class RelayRuntime:
         self.token = mint_runtime_token(
             runtime_id=self.runtime_id, user_id=self.user_id,
             conv_id=self.conversation_id, agent_name=self.agent_name,
-            relay_id=self.relay_id)
+            relay_id=self.relay_id, view=self.view)
 
     def run_args(self) -> list:
         """Extra `docker run` flags of a relay-hosted CLI container."""
@@ -210,7 +212,8 @@ def _skip_caches(info: tarfile.TarInfo) -> Optional[tarfile.TarInfo]:
 
 
 def resolve_relay_runtime(get, *, user_id: str, conversation_id: str,
-                          agent_name: str) -> Optional[RelayRuntime]:
+                          agent_name: str, view: str = "sessions"
+                          ) -> Optional[RelayRuntime]:
     """The service's execution relay, or None to run on the server.
 
     ``get(key, default)`` reads the LLM service config. A configured relay
@@ -246,4 +249,4 @@ def resolve_relay_runtime(get, *, user_id: str, conversation_id: str,
         relay, relay_id=raw, server_id=get_server_id(), mount_roots=())
     return RelayRuntime(relay_id=raw, relay=relay, backend=backend,
                         user_id=user_id, conversation_id=conversation_id,
-                        agent_name=agent_name)
+                        agent_name=agent_name, view=view)

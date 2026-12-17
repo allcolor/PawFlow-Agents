@@ -41,3 +41,22 @@ def test_expired_tampered_and_revoked_tokens_fail():
 def test_required_fields(field):
     with pytest.raises(ValueError):
         _mint(**{field: ""})
+
+
+def test_view_is_signed_and_defaults_to_sessions():
+    assert rt.verify_runtime_token(_mint(), now=1010.0).view == "sessions"
+    token = _mint(view="antigravity")
+    assert rt.verify_runtime_token(token, now=1010.0).view == "antigravity"
+    with pytest.raises(ValueError):
+        _mint(view="/etc")
+
+
+def test_token_without_a_known_view_is_refused():
+    import hashlib
+    import hmac
+    import json
+    body = rt._b64(json.dumps({"i": "rt-1", "u": "alice", "r": "vps1",
+                               "e": 2000}).encode())
+    signed = f"rt1.{body}"
+    sig = hmac.new(b"k" * 32, signed.encode(), hashlib.sha256).digest()
+    assert rt.verify_runtime_token(f"{signed}.{rt._b64(sig)}", now=1010.0) is None

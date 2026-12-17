@@ -211,7 +211,7 @@ class _InteractiveContainerSpawnMixin:
 
     @staticmethod
     def _relay_runtime(client, user_id: str, conversation_id: str,
-                       agent_name: str):
+                       agent_name: str, view: str = "sessions"):
         """RelayRuntime of a relay-executed service, else None (server)."""
         getter = getattr(client, "_cfg", None)
         if not callable(getter):
@@ -219,7 +219,7 @@ class _InteractiveContainerSpawnMixin:
         from core.cli_runtime.relay_runtime import resolve_relay_runtime
         return resolve_relay_runtime(
             getter, user_id=user_id, conversation_id=conversation_id,
-            agent_name=agent_name)
+            agent_name=agent_name, view=view)
 
     @staticmethod
     def _egress_launch(client, user_id: str, conversation_id: str, *,

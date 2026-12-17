@@ -148,33 +148,28 @@ class TestManagedCapture:
             "core.llm_providers._managed_mcp_turn._ManagedMcpTurnCoordinator",
             _Coordinator)
         # The two MITM coordinator modules must not be imported on this path.
-        poisoned = {}
-        for name in ("core.llm_providers._codex_interactive_turn",
-                     "core.llm_providers.claude_code_interactive"):
-            poisoned[name] = sys.modules.pop(name, None)
-
+        # monkeypatch alone owns sys.modules here: its teardown restores the
+        # original module objects. A manual restore in `finally` was undone by
+        # the later setitem teardown ("key was absent" -> delete), dropping
+        # the modules; the next test in the worker then re-imported a fresh
+        # module while its classes still came from the old one.
         class _Blocker(types.ModuleType):
             def __getattr__(self, item):
                 raise AssertionError(f"MITM coordinator module consulted: {item}")
-        for name in poisoned:
+        for name in ("core.llm_providers._codex_interactive_turn",
+                     "core.llm_providers.claude_code_interactive"):
+            monkeypatch.delitem(sys.modules, name, raising=False)
             monkeypatch.setitem(sys.modules, name, _Blocker(name))
-        try:
-            svc = _svc()
-            svc.register_session(
-                "sess", user_id="u", conversation_id="c", agent_name="a",
-                provider="cc_mcp", observation_mode=MANAGED_MCP_OBSERVATION_MODE)
-            monkeypatch.setattr(svc, "_capture_dedup_sets",
-                                lambda state: (set(), set()))
-            monkeypatch.setattr(svc, "_capture_liveness_callback", lambda s: None)
-            monkeypatch.setattr(svc, "_publish_capture_active", lambda s, active: None)
-            monkeypatch.setattr(svc, "_drain_pending_after_capture", lambda s: None)
-            svc._run_manual_capture("sess")
-        finally:
-            for name, module in poisoned.items():
-                if module is not None:
-                    sys.modules[name] = module
-                else:
-                    sys.modules.pop(name, None)
+        svc = _svc()
+        svc.register_session(
+            "sess", user_id="u", conversation_id="c", agent_name="a",
+            provider="cc_mcp", observation_mode=MANAGED_MCP_OBSERVATION_MODE)
+        monkeypatch.setattr(svc, "_capture_dedup_sets",
+                            lambda state: (set(), set()))
+        monkeypatch.setattr(svc, "_capture_liveness_callback", lambda s: None)
+        monkeypatch.setattr(svc, "_publish_capture_active", lambda s, active: None)
+        monkeypatch.setattr(svc, "_drain_pending_after_capture", lambda s: None)
+        svc._run_manual_capture("sess")
         assert built == {"provider": "cc_mcp", "kind": "capture", "epoch": 1}
         final = next(m for m in writes if m["role"] == "assistant")
         assert final["content"] == "managed final"

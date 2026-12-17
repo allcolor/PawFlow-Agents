@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.0.0-beta.343] — 2026-12-17
+
 ### Added
 
 - **CLI containers on a relay host.** An LLM service can name a connected

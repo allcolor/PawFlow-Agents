@@ -1553,7 +1553,10 @@ class LLMConnectionService(BaseService):
     # Providers whose containers can run on a relay host today
     # (docs/RELAY_CLI_EXECUTION_PLAN.md); the field is hidden elsewhere.
     _CLI_EXECUTION_RELAY_PROVIDERS = ("claude-code-interactive", "cc_mcp",
-                                      "codex-interactive", "codex_mcp")
+                                      "codex-interactive", "codex_mcp",
+                                      "hosted_cc", "hosted_codex", "hosted_agy",
+                                      "hosted_opencode", "hosted_jcode",
+                                      "hosted_pi", "hosted_hermes")
 
     def _cli_execution_rules(self) -> list:
         others = [p for p in self.PROVIDERS
@@ -1567,7 +1570,7 @@ class LLMConnectionService(BaseService):
         "provider", "default_model", "egress_relay", "egress_relay_local",
         "egress_fallback", "docker_image", "docker_cpu_limit",
         "docker_memory_limit", "cli_environment", "hosted_readonly",
-        "hosted_allow_exec",
+        "hosted_allow_exec", "cli_execution_relay",
     )
 
     def _hosted_mcp_rules(self) -> list:

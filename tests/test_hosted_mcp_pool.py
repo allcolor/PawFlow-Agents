@@ -95,6 +95,7 @@ def env(monkeypatch, tmp_path):
     docker = FakeDocker()
     agent_updates = []
     monkeypatch.setattr(hp._paths, "RUNTIME_DIR", tmp_path)
+    monkeypatch.setattr(hp._paths, "CLAUDE_SESSIONS_DIR", tmp_path / "cc")
     monkeypatch.setattr(HostedMcpPool, "_docker", staticmethod(docker))
     monkeypatch.setattr(hp, "bridge_base_url", lambda: "https://10.0.0.5:8443")
     from core.mcp_server_store import MCPServerStore
@@ -180,7 +181,7 @@ def test_start_installs_one_client_and_launches_detached_tmux(env):
     running = json.loads(
         (env.tmp / "sessions" / "hosted-mcp" / "running.json").read_text())
     assert running == [["alice", "conv-1", "worker"]]
-    bundle = env.tmp / "sessions" / "hosted-mcp" / "alice" / "conv-1" / "worker" / "bundle"
+    bundle = env.tmp / "cc" / "alice" / "conv-1" / "worker" / ".hosted-mcp" / "bundle"
     assert (bundle / "install.py").is_file()
     assert (bundle / "runtime" / "pawflow_relay" / "mcp_stdio.py").is_file()
 
@@ -284,6 +285,59 @@ def test_non_hosted_service_is_refused(env):
     env.config["provider"] = "openai"
     with pytest.raises(HostedMcpError, match="not a hosted MCP service"):
         env.pool.start("alice", "conv-1", "worker")
+
+
+class FakeRelayRuntime:
+    relay_id = "vps1"
+
+    def __init__(self):
+        self.backend = object()
+        self.calls = []
+
+    def prepare(self):
+        self.calls.append("prepare")
+
+    def run_args(self):
+        return ["--add-host", "pawflow-runtime:172.18.0.5", "--device", "/dev/fuse"]
+
+    def runtime_url(self, url):
+        return str(url).replace("10.0.0.5:8443", "pawflow-runtime:19995")
+
+    def copy_in(self, name, files, packages=()):
+        self.calls.append(("copy_in", [dest for _src, dest in packages]))
+
+    def start_session_view(self, name, user_slot):
+        self.calls.append(("view", user_slot))
+
+    def release(self):
+        self.calls.append("release")
+
+
+def test_start_on_an_execution_relay(env, monkeypatch):
+    import core.cli_runtime.relay_runtime as rr
+    from core.cli_runtime import registry
+    fake = FakeRelayRuntime()
+    monkeypatch.setattr(rr, "resolve_relay_runtime", lambda *a, **k: fake)
+    registry._reset_for_tests()
+    try:
+        session = env.pool.start("alice", "conv-1", "worker")
+        assert registry.backend_for(session.name) is fake.backend
+    finally:
+        registry._reset_for_tests()
+    run_args, _ = env.docker.find("run")[0]
+    assert "-v" not in run_args and "/dev/fuse" in run_args
+    assert fake.calls[:3] == ["prepare",
+                              ("copy_in", ["/opt/pawflow/pawflow_relay"]),
+                              ("view", "/cc_sessions_host/alice")]
+    link, _ = env.docker.find("ln")[0]
+    assert link[-2:] == ["/cc_sessions_host/alice/conv-1/worker/.hosted-mcp",
+                         "/pawflow-hosted"]
+    install_args, _ = env.docker.find("--non-interactive")[0]
+    assert install_args[install_args.index("--url") + 1] == (
+        "https://pawflow-runtime:19995/mcp/srv_1")
+    assert install_args[install_args.index("--relay-dir") + 1] == (
+        "/pawflow-hosted/workdir")
+    assert not env.docker.find("chown")
 
 
 def _load_launcher():

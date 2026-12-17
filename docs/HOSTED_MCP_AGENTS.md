@@ -46,6 +46,7 @@ A hosted service shows only these fields:
 | `docker_image`, `docker_cpu_limit`, `docker_memory_limit` | Container image (default `pawflow-claude-code:latest`) and limits. |
 | `hosted_readonly` | The client's workspace relay is read-only for PawFlow tools. |
 | `hosted_allow_exec` | PawFlow tools may run commands in the client's container workspace. |
+| `cli_execution_relay` | Run the client's container with the Docker of this relay's host instead of the server ([RELAY_CLI_EXECUTION_PLAN.md](RELAY_CLI_EXECUTION_PLAN.md)); the work directory is then reached through the container's session view. |
 
 A hosted service is not callable as an LLM: a chat or stream call on a
 `hosted_*` provider fails with an explicit error. An agent that needs
@@ -89,7 +90,9 @@ restarted in the background at boot.
 
 ## Files
 
-Per agent, under `runtime/sessions/hosted-mcp/<user>/<conversation>/<agent>/`:
+Per agent, under the agent's CLI session slot
+`<CLAUDE_SESSIONS_DIR>/<user>/<conversation>/<agent>/.hosted-mcp/` (served
+to relay-hosted containers by their session view):
 
 | Path | Content |
 |---|---|

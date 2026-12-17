@@ -103,9 +103,13 @@ def docker_run(args: Sequence[str], local: Callable[..., subprocess.CompletedPro
     backend = backend_for(name)
     if backend is None:
         return local(args, **kwargs)
+    # Only the variables the argv names (`-e NAME`) travel to the relay,
+    # never the caller's whole environment.
+    from core.cli_runtime.docker_backend import env_names, pick_env
+    env = pick_env(kwargs.get("env") or {}, env_names(args)) or None
     result = backend.run(
         args, timeout=kwargs.get("timeout") or 30,
-        input=kwargs.get("input"), env=kwargs.get("env"),
+        input=kwargs.get("input"), env=env,
         text=bool(kwargs.get("text", False)))
     if args[0] == "rm" and result.returncode == 0:
         unbind(name)

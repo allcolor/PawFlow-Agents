@@ -70,6 +70,16 @@ def test_bound_containers_run_on_their_relay():
     assert registry.backend_for("pf-x") is None
 
 
+def test_only_named_variables_reach_the_relay():
+    backend = Backend()
+    registry.bind("pf-x", backend)
+    registry.docker_run(
+        ["exec", "-e", "PAWFLOW_MCP_API_KEY", "pf-x", "install"],
+        lambda *a, **k: pytest.fail("must not run locally"),
+        env={"PAWFLOW_MCP_API_KEY": "k", "AWS_SECRET": "leak", "PATH": "/bin"})
+    assert backend.calls[0][1]["env"] == {"PAWFLOW_MCP_API_KEY": "k"}
+
+
 def test_bind_requires_a_name():
     with pytest.raises(ValueError):
         registry.bind("", Backend())

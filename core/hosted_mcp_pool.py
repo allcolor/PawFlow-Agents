@@ -181,9 +181,11 @@ class HostedMcpPool:
 
     @classmethod
     def _workdir(cls, key: SessionKey) -> Path:
+        """Under the agent's CLI session slot, so a relay-hosted container
+        sees it through its session view (docs/RELAY_CLI_EXECUTION_PLAN.md)."""
         user_id, conversation_id, agent_name = key
-        path = (cls._base_dir() / _safe(user_id) / _safe(conversation_id)
-                / _safe(agent_name))
+        path = (_paths.CLAUDE_SESSIONS_DIR / _safe(user_id)
+                / _safe(conversation_id) / agent_name / ".hosted-mcp")
         path.mkdir(parents=True, exist_ok=True)
         return path
 
@@ -200,10 +202,15 @@ class HostedMcpPool:
     def _docker(args: List[str], *, timeout: int = 30,
                 env: Optional[Dict[str, str]] = None
                 ) -> subprocess.CompletedProcess:
+        """Docker on the server, or on the relay host of a relay-hosted
+        container (core/cli_runtime/registry)."""
+        from core.cli_runtime.registry import docker_run
         from core.docker_utils import docker_cmd
-        return subprocess.run(  # nosec B603
-            docker_cmd() + args, capture_output=True, text=True,
-            timeout=timeout, env=env)
+        return docker_run(
+            list(args),
+            lambda a, **kw: subprocess.run(  # nosec B603
+                docker_cmd() + a, capture_output=True, **kw),
+            timeout=timeout, env=env, text=True)
 
     def _is_alive(self, name: str) -> bool:
         """Container running AND its tmux session present.
@@ -393,6 +400,12 @@ class HostedMcpPool:
         server = self._ensure_publication(owner, conversation_id, agent_name)
         server_id = server["server_id"]
         self._check_lease_free(server_id)
+        from core.cli_runtime.relay_runtime import resolve_relay_runtime
+        relay_rt = resolve_relay_runtime(
+            launch["config"].get, user_id=user_id,
+            conversation_id=conversation_id, agent_name=agent_name)
+        if relay_rt is not None:
+            relay_rt.prepare()
         workdir = self._workdir(key)
         for sub in ("home", "workdir"):
             (workdir / sub).mkdir(exist_ok=True)
@@ -400,9 +413,9 @@ class HostedMcpPool:
         raw_key, key_id = self._rotate_key(server_id)
         name = ""
         try:
-            name, relay_dir = self._spawn(key, launch, workdir)
-            self._install(name, launch, relay_dir, server_id, raw_key)
-            self._launch_client(name, launch, user_id, conversation_id)
+            name, relay_dir = self._spawn(key, launch, workdir, relay_rt)
+            self._install(name, launch, relay_dir, server_id, raw_key, relay_rt)
+            self._launch_client(name, launch, user_id, conversation_id, relay_rt)
         except Exception:
             from core.mcp_server_store import MCPServerStore
             MCPServerStore.instance().revoke_key(server_id, key_id)
@@ -417,21 +430,27 @@ class HostedMcpPool:
             workdir=str(workdir))
 
     def _spawn(self, key: SessionKey, launch: Dict[str, Any],
-               workdir: Path) -> Tuple[str, str]:
+               workdir: Path, relay_rt=None) -> Tuple[str, str]:
         from core.cli_workspace_mounts import build_cli_workspace_mount_args
         from core.docker_utils import (
             get_server_id, pawflow_container_labels, to_host_path,
             translate_path)
         user_id, conversation_id, agent_name = key
         config = launch["config"]
-        host_dir = translate_path(to_host_path(str(workdir.resolve())))
-        mounts = ["-v", f"{host_dir}:{CONTAINER_ROOT}"]
-        workspace = build_cli_workspace_mount_args(
-            conversation_id, agent_name, user_id=user_id)
-        mounts += workspace
-        relay_dir = ("/workspace" if any(
-            isinstance(arg, str) and _WORKSPACE_TARGET.search(arg)
-            for arg in workspace) else f"{CONTAINER_ROOT}/workdir")
+        if relay_rt is not None:
+            # Nothing is mounted from the server: the work dir is reached
+            # through the container's own session view (linked below).
+            mounts: List[str] = []
+            relay_dir = f"{CONTAINER_ROOT}/workdir"
+        else:
+            host_dir = translate_path(to_host_path(str(workdir.resolve())))
+            mounts = ["-v", f"{host_dir}:{CONTAINER_ROOT}"]
+            workspace = build_cli_workspace_mount_args(
+                conversation_id, agent_name, user_id=user_id)
+            mounts += workspace
+            relay_dir = ("/workspace" if any(
+                isinstance(arg, str) and _WORKSPACE_TARGET.search(arg)
+                for arg in workspace) else f"{CONTAINER_ROOT}/workdir")
         limits: List[str] = []
         cpus = str(config.get("docker_cpu_limit") or "").strip()
         memory = str(config.get("docker_memory_limit") or "").strip()
@@ -442,11 +461,16 @@ class HostedMcpPool:
         image = (str(config.get("docker_image") or "").strip()
                  or os.environ.get("PAWFLOW_CLAUDE_CODE_IMAGE", DEFAULT_IMAGE))
         name = f"pf-{get_server_id()[:12]}-hmcp-{uuid.uuid4().hex[:8]}"
+        placement = relay_rt.run_args() if relay_rt is not None else []
+        if relay_rt is not None:
+            from core.cli_runtime import registry
+            registry.bind(name, relay_rt.backend, on_release=relay_rt.release)
         result = self._docker([
             "run", "-d", "--rm", "--name", name, "--init",
             *pawflow_container_labels("hosted-mcp"),
             *mounts,
             "--add-host", "host.docker.internal:host-gateway",
+            *placement,
             *limits,
             "--shm-size", "512m",
             # nosec B108 - Docker tmpfs mount target inside the container.
@@ -456,9 +480,19 @@ class HostedMcpPool:
             image, "infinity",
         ])
         if result.returncode != 0:
+            if relay_rt is not None:
+                from core.cli_runtime import registry
+                registry.unbind(name)
             raise HostedMcpError(
                 f"could not start the hosted container: "
                 f"{(result.stderr or '').strip()[:400]}")
+        if relay_rt is not None:
+            try:
+                self._prepare_relay_container(name, key, relay_rt)
+            except Exception:
+                self._docker(["rm", "-f", name], timeout=15)
+                raise
+            return name, relay_dir
         # The client runs as run_uid; the work dir may have been created by
         # another uid on the host.
         chown = self._docker(
@@ -471,20 +505,41 @@ class HostedMcpPool:
                 f"{(chown.stderr or '').strip()[:400]}")
         return name, relay_dir
 
+    def _prepare_relay_container(self, name: str, key: SessionKey,
+                                 relay_rt) -> None:
+        """Runtime files, session view and /pawflow-hosted on a relay host."""
+        user_id, conversation_id, agent_name = key
+        relay_rt.copy_in(name, [], packages=[
+            (_PROJECT_ROOT / "pawflow_relay", "/opt/pawflow/pawflow_relay")])
+        user_slot = f"/cc_sessions_host/{_safe(user_id)}"
+        relay_rt.start_session_view(name, user_slot)
+        target = (f"{user_slot}/{_safe(conversation_id)}/{agent_name}"
+                  "/.hosted-mcp")
+        linked = self._docker(
+            ["exec", "--user", "root", name, "ln", "-sfn", target,
+             CONTAINER_ROOT], timeout=30)
+        if linked.returncode != 0:
+            raise HostedMcpError(
+                "could not link the hosted work directory: "
+                f"{(linked.stderr or '').strip()[:400]}")
+
     def _install(self, name: str, launch: Dict[str, Any], relay_dir: str,
-                 server_id: str, raw_key: str) -> None:
+                 server_id: str, raw_key: str, relay_rt=None) -> None:
         """Run the standalone installer for one client inside the container.
 
         The key travels in the environment of the docker CLI and is named
         with a bare ``-e``, so it never appears on a command line.
         """
         config = launch["config"]
+        base_url = bridge_base_url()
+        if relay_rt is not None:
+            base_url = relay_rt.runtime_url(base_url)
         args = [
             "exec", "--user", self._user_spec(),
             "-e", "PAWFLOW_MCP_API_KEY", "-e", f"HOME={CONTAINER_ROOT}/home",
             name, "python3", f"{CONTAINER_ROOT}/bundle/install.py",
             "--non-interactive", "--name", INSTALL_NAME,
-            "--url", f"{bridge_base_url()}/mcp/{server_id}",
+            "--url", f"{base_url}/mcp/{server_id}",
             "--relay-dir", relay_dir, "--clients", launch["client"],
             "--install-dir", f"{CONTAINER_ROOT}/install",
         ]
@@ -501,8 +556,12 @@ class HostedMcpPool:
                 f"{(result.stderr or result.stdout or '').strip()[:400]}")
 
     def _launch_client(self, name: str, launch: Dict[str, Any],
-                       user_id: str, conversation_id: str) -> None:
+                       user_id: str, conversation_id: str,
+                       relay_rt=None) -> None:
         client_env = self._launch_env(launch, user_id, conversation_id)
+        if relay_rt is not None:
+            client_env = {key: relay_rt.runtime_url(value)
+                          for key, value in client_env.items()}
         env = dict(os.environ)
         env.update(client_env)
         passthrough: List[str] = []

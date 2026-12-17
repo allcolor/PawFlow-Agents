@@ -13,6 +13,7 @@ container state.
 from __future__ import annotations
 
 import logging
+import re
 import subprocess  # nosec B404 - Docker process control is this module's job.
 from typing import Mapping, Optional, Protocol, Sequence
 
@@ -24,6 +25,11 @@ from pawflow_relay.cli_runtime_policy import (  # noqa: F401 - re-exported
 )
 
 logger = logging.getLogger(__name__)
+
+# How `docker run` reports an image that is neither local nor pullable.
+_MISSING_IMAGE = re.compile(
+    r"Unable to find image|pull access denied|repository does not exist"
+    r"|No such image", re.IGNORECASE)
 
 
 class RelayRuntimeUnavailable(RuntimeError):
@@ -121,6 +127,11 @@ class RelayDockerBackend:
         stdout = str(result.get("stdout") or "")
         stderr = str(result.get("stderr") or "")
         code = int(result.get("returncode", 1))
+        if code != 0 and argv[0] == "run" and _MISSING_IMAGE.search(stderr):
+            stderr += (
+                f"\nThe CLI image is not on relay '{self.relay_id}': build it "
+                "there with PawFlow Relay Desktop (Build CLI Image) or "
+                "docker/claude-code/build.sh.")
         if not text:
             return subprocess.CompletedProcess(
                 ["docker", *argv], code, stdout.encode(), stderr.encode())

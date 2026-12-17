@@ -198,8 +198,8 @@ async function runDocker(args, options = {}) {
   }
 }
 
-async function runDockerBuild(imageName, contextDir, options = {}) {
-  const args = ['build', '-t', imageName, contextDir];
+async function runDockerBuild(imageName, contextDir, options = {}, extraArgs = []) {
+  const args = ['build', ...extraArgs, '-t', imageName, contextDir];
   if (process.env.PAWFLOW_RELAY_DOCKER) {
     return runCommand(dockerCommand(), args, options);
   }
@@ -211,7 +211,94 @@ async function runDockerBuild(imageName, contextDir, options = {}) {
     }
     appendLog('docker', '[docker] Windows Docker unavailable; trying WSL docker\n');
     const wslContextDir = await wslPath(contextDir);
-    return runWslCommand(['docker', 'build', '-t', imageName, wslContextDir], options);
+    return runWslCommand(['docker', 'build', ...extraArgs, '-t', imageName, wslContextDir], options);
+  }
+}
+
+// -- CLI image (pawflow-claude-code) ------------------------------------------
+// PawFlow starts its CLI provider containers on this host for LLM services that
+// name this relay in cli_execution_relay (docs/RELAY_CLI_EXECUTION_PLAN.md).
+// The image is not published: it is built here, the way
+// docker/claude-code/build.sh builds it (same pinned-version build args).
+const CLI_IMAGE = 'pawflow-claude-code:latest';
+const CLI_RESOLVER_IMAGE = 'node:22-slim';
+const CLI_NPM_PACKAGES = [
+  ['@anthropic-ai/claude-code', 'CLAUDE_CODE_VERSION'],
+  ['@openai/codex', 'CODEX_VERSION'],
+  ['@google/gemini-cli', 'GEMINI_VERSION'],
+  ['opencode-ai', 'OPENCODE_VERSION'],
+  ['@earendil-works/pi-coding-agent', 'PI_VERSION'],
+];
+let cliImageBuild = null;
+
+function cliImageContextPath() {
+  const found = firstExistingPath([
+    path.join(runtimeRoot(), 'docker', 'claude-code'),
+    path.join(repoRoot(), 'docker', 'claude-code'),
+  ]);
+  if (!found || !fs.existsSync(path.join(found, 'Dockerfile'))) {
+    throw new Error('CLI image build context not found (docker/claude-code)');
+  }
+  return found;
+}
+
+async function cliImageStatus() {
+  try {
+    const created = await runDocker(['image', 'inspect', '--format', '{{.Created}}', CLI_IMAGE]);
+    return { image: CLI_IMAGE, present: true, created: created.trim(), building: !!cliImageBuild };
+  } catch (err) {
+    return { image: CLI_IMAGE, present: false, building: !!cliImageBuild };
+  }
+}
+
+async function resolveCliImageArgs(contextDir) {
+  const log = { logName: 'cli-image-build' };
+  const args = [];
+  for (const [pkg, arg] of CLI_NPM_PACKAGES) {
+    let version = '';
+    try {
+      const out = await runDocker(['run', '--rm', CLI_RESOLVER_IMAGE, 'npm', 'view', pkg, 'version'], log);
+      version = out.trim().split('\n').pop().trim();
+    } catch (err) {
+      appendLog('cli-image-build', `[warning] ${pkg}: ${err.message}\n`);
+    }
+    if (!/^[0-9A-Za-z.+-]+$/.test(version)) {
+      appendLog('cli-image-build', `[warning] could not resolve ${pkg}; using latest\n`);
+      version = 'latest';
+    } else {
+      appendLog('cli-image-build', `Resolved ${pkg} -> ${version}\n`);
+    }
+    args.push('--build-arg', `${arg}=${version}`);
+  }
+  // Native CLI releases (Cursor, Grok, JCode, Hermes): resolved by the same
+  // script build.sh runs; a failed lookup stops the build.
+  const script = fs.readFileSync(path.join(contextDir, 'resolve_native_versions.cjs'), 'utf8');
+  const out = await runDocker(['run', '--rm', CLI_RESOLVER_IMAGE, 'node', '-e', script], log);
+  const lines = out.split('\n').map(line => line.trim()).filter(Boolean);
+  if (!lines.length) throw new Error('Native CLI release lookup returned nothing');
+  for (const line of lines) {
+    const match = line.match(/^([A-Z0-9_]+) ([0-9A-Za-z._+-]+)$/);
+    if (!match) throw new Error(`Unexpected native CLI release line: ${line}`);
+    args.push('--build-arg', `${match[1]}=${match[2]}`);
+  }
+  return args;
+}
+
+async function buildCliImage() {
+  if (cliImageBuild) throw new Error('A CLI image build is already running');
+  cliImageBuild = (async () => {
+    const contextDir = cliImageContextPath();
+    appendLog('cli-image-build', `Resolving CLI versions for ${CLI_IMAGE}\n`);
+    const buildArgs = await resolveCliImageArgs(contextDir);
+    appendLog('cli-image-build', `Building Docker image ${CLI_IMAGE}\n`);
+    await runDockerBuild(CLI_IMAGE, contextDir, { logName: 'cli-image-build' }, buildArgs);
+    appendLog('cli-image-build', `Built ${CLI_IMAGE}\n`);
+    return { ok: true, image: CLI_IMAGE };
+  })();
+  try {
+    return await cliImageBuild;
+  } finally {
+    cliImageBuild = null;
   }
 }
 
@@ -956,6 +1043,10 @@ ipcMain.handle('relay:image-catalog', async () => loadRelayImageCatalog());
 ipcMain.handle('relay:build-image', async (_event, input) => buildRelayImage(input || {}));
 
 ipcMain.handle('relay:download-image', async (_event, input) => downloadRelayImage(input || {}));
+
+ipcMain.handle('relay:cli-image-status', async () => cliImageStatus());
+
+ipcMain.handle('relay:build-cli-image', async () => buildCliImage());
 
 // Relay encryption keypair (phase 5). Provisioning surface mirroring the
 // `pawflow-relay key ...` CLI; passphrases are piped via stdin, never argv.

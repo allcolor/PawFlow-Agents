@@ -47,7 +47,7 @@ function copyDir(src, dest) {
     force: true,
     filter: entry => {
       const base = path.basename(entry);
-      if (base === '__pycache__' || base === '.pytest_cache') return false;
+      if (base === '__pycache__' || base === '.pytest_cache' || base === 'graphify-out') return false;
       if (base.endsWith('.pyc') || base.endsWith('.pyo')) return false;
       return true;
     },
@@ -74,6 +74,9 @@ copyFile(
   path.join(runtimeRoot, 'scripts', 'generate-relay-image.py'),
 );
 copyDir(path.join(repoRoot, 'pawflow_relay'), path.join(runtimeRoot, 'pawflow_relay'));
+// Build context of the CLI image (pawflow-claude-code) that PawFlow runs on
+// this host for services with cli_execution_relay ("Build CLI Image").
+copyDir(path.join(repoRoot, 'docker', 'claude-code'), path.join(runtimeRoot, 'docker', 'claude-code'));
 copyDir(path.join(repoRoot, 'pawflow_cli'), path.join(runtimeRoot, 'pawflow_cli'));
 // Mounted at /opt/pawflow/graphify for the relay-side project graph build.
 copyDir(path.join(repoRoot, 'core', 'graphify'), path.join(runtimeRoot, 'core', 'graphify'));

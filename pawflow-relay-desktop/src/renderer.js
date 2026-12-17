@@ -55,6 +55,12 @@ async function refresh() {
   } catch (err) {
     appendLog('image-build', `[catalog] ${err.message}\n`);
   }
+  try {
+    state.cliImage = await window.pawflowRelay.cliImageStatus();
+  } catch (err) {
+    state.cliImage = null;
+    appendLog('cli-image-build', `[status] ${err.message}\n`);
+  }
   if (state.selected.name) {
     const exists = state.selected.type === 'server'
       ? state.servers.some(s => s.name === state.selected.name)
@@ -155,6 +161,11 @@ function renderPanel() {
 function renderHomePanel() {
   $('#panelTitle').textContent = 'Relay Manager';
   $('#panelSubtitle').textContent = 'Select a server or relay from the sidebar.';
+  const cli = state.cliImage;
+  const cliText = !cli ? 'Unknown (Docker unavailable?)'
+    : cli.building ? 'Building...'
+      : cli.present ? `Present (built ${String(cli.created || '').slice(0, 19).replace('T', ' ')})`
+        : 'Missing';
   $('#detailPanel').innerHTML = `
     <div class="card">
       <div class="card-head">
@@ -168,11 +179,13 @@ function renderHomePanel() {
         <div class="info-row"><span>Physical relays</span><strong>${state.physicals.length}</strong></div>
         <div class="info-row"><span>Logical relays</span><strong>${state.workspaces.length}</strong></div>
         <div class="info-row"><span>Running</span><strong>${state.running.size}</strong></div>
+        <div class="info-row" title="Image PawFlow uses for CLI agents of LLM services that run on this relay (cli_execution_relay)"><span>CLI image (pawflow-claude-code)</span><strong id="cliImageState">${escapeHtml(cliText)}</strong></div>
       </div>
       <div class="actions">
         <button id="homeAddServer">Add Server</button>
         <button id="homeAddWorkspace" class="secondary">Add Relay</button>
         <button id="homeBuildImage" class="secondary">Build Relay Image</button>
+        <button id="homeBuildCliImage" class="secondary" ${cli && cli.building ? 'disabled' : ''}>${cli && cli.present ? 'Rebuild CLI Image' : 'Build CLI Image'}</button>
         <button id="homeRelayKey" class="secondary">Relay Encryption Key</button>
       </div>
     </div>
@@ -180,7 +193,26 @@ function renderHomePanel() {
   $('#homeAddServer').addEventListener('click', () => setSelected('new-server'));
   $('#homeAddWorkspace').addEventListener('click', () => setSelected('new-workspace'));
   $('#homeBuildImage').addEventListener('click', () => setSelected('image-builder'));
+  $('#homeBuildCliImage').addEventListener('click', buildCliImage);
   $('#homeRelayKey').addEventListener('click', () => setSelected('relay-key'));
+}
+
+async function buildCliImage() {
+  const button = $('#homeBuildCliImage');
+  if (button) {
+    button.disabled = true;
+    button.textContent = 'Building CLI image...';
+  }
+  const label = $('#cliImageState');
+  if (label) label.textContent = 'Building... (several minutes, see the log)';
+  try {
+    const result = await window.pawflowRelay.buildCliImage();
+    toast(`Built image ${result.image}`);
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    await refresh();
+  }
 }
 
 function renderServerPanel(server) {

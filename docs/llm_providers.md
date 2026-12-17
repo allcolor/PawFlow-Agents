@@ -417,7 +417,8 @@ available on their matching managed provider. See the
 `grok-build-acp` and the hosted MCP providers)
 names a connected relay whose host runs the service's CLI containers with
 its own Docker (Linux, Windows/WSL or macOS; relay started with
-`--allow-local --allow-exec`, image `pawflow-claude-code` built there).
+`--allow-local --allow-exec`, image `pawflow-claude-code` built there, for
+example with PawFlow Relay Desktop → Build CLI Image).
 The container mounts its session files from PawFlow and reaches PawFlow
 through the relay's reverse tunnel. A missing or disconnected relay fails
 the turn; it never falls back to the server. See

@@ -18,6 +18,8 @@ contextBridge.exposeInMainWorld('pawflowRelay', {
   relayImageCatalog: () => ipcRenderer.invoke('relay:image-catalog'),
   buildRelayImage: input => ipcRenderer.invoke('relay:build-image', input),
   downloadRelayImage: input => ipcRenderer.invoke('relay:download-image', input),
+  cliImageStatus: () => ipcRenderer.invoke('relay:cli-image-status'),
+  buildCliImage: () => ipcRenderer.invoke('relay:build-cli-image'),
   keyStatus: () => ipcRenderer.invoke('relay:key-status'),
   keyExportPubkey: () => ipcRenderer.invoke('relay:key-export-pubkey'),
   keyInit: passphrase => ipcRenderer.invoke('relay:key-init', passphrase),

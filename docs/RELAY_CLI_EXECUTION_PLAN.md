@@ -48,14 +48,15 @@ Delivery order:
   the container reaches PawFlow through `host.docker.internal`
   (section 7).
 - Relay started with `--allow-local` (host helper) and a new
-  `--allow-exec`; the server sends Docker argv through the host helper's
-  `exec` (no shell) after checking them (section 6). A dedicated
-  `cli_runtime` host action enforcing the same policy on the relay side
-  follows as hardening.
-- The image (`pawflow-claude-code:<tag>`) present on the host. The relay
-  reports it; a service action builds it there (`docker/claude-code/build.sh`
-  shipped in the relay bundle). The image is not redistributed from the
-  server (it embeds proprietary CLIs).
+  `--allow-exec`; the server sends Docker argv to the host helper's
+  `cli_runtime` action, which checks them again (section 6).
+- The image `pawflow-claude-code:latest` present on the host. It is never
+  published or redistributed (it embeds proprietary CLIs): it is built on
+  the host, either with **PawFlow Relay Desktop → Build CLI Image** (the
+  build context `docker/claude-code` ships in the desktop runtime; the CLI
+  versions are resolved like `build.sh` does) or with
+  `bash docker/claude-code/build.sh` from a checkout. A container start that
+  fails because the image is missing says so and names both ways.
 
 ## 3. Configuration
 

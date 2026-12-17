@@ -11,6 +11,20 @@ PawCode and the VS Code extension are PawFlow clients only. This desktop app own
 - kill every in-flight relay call, or restart the relay completely;
 - view relay logs.
 
+## CLI Image for Relay-Hosted Agents
+
+An LLM service can run its CLI agents (Claude Code, Codex, Gemini,
+Antigravity, OpenCode, Cursor, Grok, hosted MCP agents) on this machine
+instead of the PawFlow server (`cli_execution_relay`, see
+`docs/RELAY_CLI_EXECUTION_PLAN.md`). Those containers use the local image
+`pawflow-claude-code:latest`, which is never published: **Build CLI Image**
+on the home panel builds it here. The app resolves the latest CLI versions in
+a `node:22-slim` container, exactly like `docker/claude-code/build.sh`, then
+runs `docker build` on the build context shipped in the runtime. The build
+takes several minutes and needs network access; its output goes to the
+`cli-image-build` log. The home panel shows whether the image is present;
+rebuild it to pick up new CLI releases.
+
 ## Unblocking a Busy Relay
 
 Two buttons sit with the other physical-relay actions:

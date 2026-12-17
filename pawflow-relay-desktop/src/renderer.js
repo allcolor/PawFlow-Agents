@@ -813,6 +813,66 @@ $('#addServerBtn').addEventListener('click', () => setSelected('new-server'));
 $('#addWorkspaceBtn').addEventListener('click', () => setSelected('new-workspace'));
 $('#refreshBtn').addEventListener('click', () => refresh().catch(err => toast(err.message, true)));
 $('#clearLogsBtn').addEventListener('click', () => { $('#logs').textContent = ''; });
+setupResizers();
+
+// Drag handles: sidebar width and logs height, kept between sessions.
+function setupResizers() {
+  const root = document.documentElement;
+  const sizes = {
+    sidebar: { varName: '--sidebar-width', key: 'relayDesktop.sidebarWidth', fallback: 280,
+      min: 180, max: () => Math.max(220, window.innerWidth - 420) },
+    logs: { varName: '--logs-height', key: 'relayDesktop.logsHeight', fallback: 220,
+      min: 80, max: () => Math.max(120, window.innerHeight - 200) },
+  };
+  const clamp = (size, value) => Math.round(Math.min(size.max(), Math.max(size.min, value)));
+  const apply = (size, value) => {
+    const px = clamp(size, value);
+    root.style.setProperty(size.varName, `${px}px`);
+    return px;
+  };
+  for (const size of Object.values(sizes)) {
+    let saved = NaN;
+    try { saved = Number(localStorage.getItem(size.key)); } catch (err) { /* storage off */ }
+    apply(size, Number.isFinite(saved) && saved > 0 ? saved : size.fallback);
+  }
+  const drag = (handle, size, axis) => {
+    handle.addEventListener('mousedown', event => {
+      event.preventDefault();
+      const start = axis === 'col' ? event.clientX : event.clientY;
+      const initial = parseInt(getComputedStyle(root).getPropertyValue(size.varName), 10) || size.fallback;
+      document.body.classList.add('resizing', axis);
+      handle.classList.add('dragging');
+      let current = initial;
+      const move = moveEvent => {
+        const delta = (axis === 'col' ? moveEvent.clientX : moveEvent.clientY) - start;
+        // The logs sit below their handle: dragging up makes them taller.
+        current = apply(size, axis === 'col' ? initial + delta : initial - delta);
+      };
+      const stop = () => {
+        window.removeEventListener('mousemove', move);
+        window.removeEventListener('mouseup', stop);
+        document.body.classList.remove('resizing', axis);
+        handle.classList.remove('dragging');
+        try { localStorage.setItem(size.key, String(current)); } catch (err) { /* storage off */ }
+      };
+      window.addEventListener('mousemove', move);
+      window.addEventListener('mouseup', stop);
+    });
+    handle.addEventListener('dblclick', () => {
+      apply(size, size.fallback);
+      try { localStorage.removeItem(size.key); } catch (err) { /* storage off */ }
+    });
+  };
+  drag($('#sidebarResizer'), sizes.sidebar, 'col');
+  drag($('#logsResizer'), sizes.logs, 'row');
+  // A smaller window must never push the panes off screen.
+  window.addEventListener('resize', () => {
+    for (const size of Object.values(sizes)) {
+      const value = parseInt(getComputedStyle(root).getPropertyValue(size.varName), 10);
+      if (Number.isFinite(value)) apply(size, value);
+    }
+  });
+}
 document.addEventListener('click', hideContextMenu);
 window.pawflowRelay.onLog(payload => appendLog(payload.name, payload.text));
 refresh().catch(err => toast(err.message, true));

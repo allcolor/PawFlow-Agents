@@ -25,6 +25,15 @@ takes several minutes and needs network access; its output goes to the
 `cli-image-build` log. The home panel shows whether the image is present;
 rebuild it to pick up new CLI releases.
 
+## Layout
+
+The sidebar, the detail panel and the logs each scroll on their own, so a long
+relay list or a long relay form never runs past the window. Two drag handles
+resize the panes: the vertical bar right of the sidebar sets its width, the
+bar above the logs sets their height. Sizes are kept between sessions
+(renderer `localStorage`) and clamped when the window shrinks; double-click a
+handle to restore its default size.
+
 ## Unblocking a Busy Relay
 
 Two buttons sit with the other physical-relay actions:

@@ -38,7 +38,8 @@ for spec in \
   "@anthropic-ai/claude-code CLAUDE_CODE_VERSION" \
   "@openai/codex CODEX_VERSION" \
   "@google/gemini-cli GEMINI_VERSION" \
-  "opencode-ai OPENCODE_VERSION"; do
+  "opencode-ai OPENCODE_VERSION" \
+  "@earendil-works/pi-coding-agent PI_VERSION"; do
   set -- $spec
   pkg="$1"
   arg="$2"

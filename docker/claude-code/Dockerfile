@@ -35,12 +35,41 @@ ARG CLAUDE_CODE_VERSION=latest
 ARG CODEX_VERSION=latest
 ARG GEMINI_VERSION=latest
 ARG OPENCODE_VERSION=latest
+ARG PI_VERSION=latest
 RUN npm install -g \
         "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
         "@openai/codex@${CODEX_VERSION}" \
         "@google/gemini-cli@${GEMINI_VERSION}" \
         "opencode-ai@${OPENCODE_VERSION}" \
+        "@earendil-works/pi-coding-agent@${PI_VERSION}" \
     && curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- --dir /usr/local/bin
+
+# Hosted MCP clients (docs/HOSTED_MCP_AGENTS_PLAN.md) that are not on npm:
+# JCode and Hermes ship official install scripts that write under $HOME. They
+# run here with a HOME under /opt/pawflow, made world-readable, so the
+# unprivileged run uid of a hosted container can execute them. Versions are
+# resolved by build.sh (resolve_native_versions.cjs) and are part of the
+# layer's cache key. Installer telemetry is disabled.
+ARG JCODE_VERSION=
+ARG HERMES_RELEASE=
+RUN set -eu; \
+    echo "jcode=${JCODE_VERSION:-latest} hermes=${HERMES_RELEASE:-stable}"; \
+    mkdir -p /opt/pawflow/jcode-home /opt/pawflow/hermes-home; \
+    curl -fsSL https://jcode.sh/install -o /tmp/jcode-install.sh; \
+    HOME=/opt/pawflow/jcode-home JCODE_INSTALL_DIR=/usr/local/bin \
+      JCODE_VERSION="${JCODE_VERSION}" JCODE_NO_TELEMETRY=1 DO_NOT_TRACK=1 \
+      bash /tmp/jcode-install.sh; \
+    curl -fsSL https://hermes-agent.nousresearch.com/install.sh -o /tmp/hermes-install.sh; \
+    HOME=/opt/pawflow/hermes-home DO_NOT_TRACK=1 \
+      bash /tmp/hermes-install.sh --channel stable \
+        --dir /opt/pawflow/hermes-agent \
+        --hermes-home /opt/pawflow/hermes-home/.hermes \
+        --non-interactive --skip-browser --skip-computer-use \
+        --no-gateway-service; \
+    ln -sf /opt/pawflow/hermes-agent/.hermes/bin/hermes /usr/local/bin/hermes; \
+    chmod -R a+rX /opt/pawflow/jcode-home /opt/pawflow/hermes-home /opt/pawflow/hermes-agent; \
+    jcode --version; hermes --version; pi --version; \
+    rm -f /tmp/jcode-install.sh /tmp/hermes-install.sh
 
 # Native release bundles are installed outside any user's auth home. Preserve
 # Cursor's complete bundle and use explicit names: both installers alias `agent`.

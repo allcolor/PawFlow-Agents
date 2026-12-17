@@ -16,6 +16,13 @@ version_of() {
   printf '%s' "$out" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+[^[:space:]]*' | head -n1
 }
 
+# Pi has printed its version on stderr (0.x) and on stdout (1.x): read both.
+version_of_any_stream() {
+  local out
+  out="$("$1" --version 2>&1 | head -n 5)" || true
+  printf '%s' "$out" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+[^[:space:]]*' | head -n1
+}
+
 printf '{\n'
 printf '  "claude": "%s",\n' "$(version_of claude)"
 printf '  "codex": "%s",\n' "$(version_of codex)"
@@ -23,6 +30,9 @@ printf '  "gemini": "%s",\n' "$(version_of gemini)"
 printf '  "cursor": "%s",\n' "$(version_of cursor-agent)"
 printf '  "grok": "%s",\n' "$(version_of grok)"
 printf '  "opencode": "%s",\n' "$(version_of opencode)"
+printf '  "pi": "%s",\n' "$(version_of_any_stream pi)"
+printf '  "jcode": "%s",\n' "$(version_of jcode)"
+printf '  "hermes": "%s",\n' "$(version_of hermes)"
 printf '  "antigravity": "%s",\n' "$(version_of agy)"
 # The ACP server is pinned by build arg; its VERSION file is the record.
 printf '  "antigravity_acp": "%s"\n' "$(cat /opt/pawflow/antigravity-acp/VERSION 2>/dev/null | head -n1)"

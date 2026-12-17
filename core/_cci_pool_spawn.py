@@ -127,6 +127,10 @@ class InteractiveContainer:
     launch_revision: str = ""
     # core.llm_egress.signature of the service at launch ("" = direct).
     egress: str = ""
+    # cli_execution_relay of the service at launch ("" = server Docker) and
+    # the runtime id of a relay-hosted container (its session-view token).
+    execution_relay: str = ""
+    runtime_id: str = ""
 
 
 
@@ -178,6 +182,8 @@ class _InteractiveContainerSpawnMixin:
             return True
         if getattr(state, "egress", "") != cls._egress_signature(client):
             return False
+        if getattr(state, "execution_relay", "") != cls._execution_relay_ref(client):
+            return False
         wanted_mode = managed_mcp_observation_mode(provider)
         wanted_revision = (MANAGED_MCP_LAUNCH_REVISION
                            if wanted_mode == MANAGED_MCP_OBSERVATION_MODE
@@ -195,6 +201,25 @@ class _InteractiveContainerSpawnMixin:
             return signature(settings_for_client(client))
         except ValueError:
             return "<unresolved>"
+
+    @staticmethod
+    def _execution_relay_ref(client) -> str:
+        """The service's cli_execution_relay as configured ("" = server)."""
+        getter = getattr(client, "_cfg", None)
+        raw = getter("cli_execution_relay", "") if callable(getter) else ""
+        return raw.strip() if isinstance(raw, str) else ""
+
+    @staticmethod
+    def _relay_runtime(client, user_id: str, conversation_id: str,
+                       agent_name: str):
+        """RelayRuntime of a relay-executed service, else None (server)."""
+        getter = getattr(client, "_cfg", None)
+        if not callable(getter):
+            return None
+        from core.cli_runtime.relay_runtime import resolve_relay_runtime
+        return resolve_relay_runtime(
+            getter, user_id=user_id, conversation_id=conversation_id,
+            agent_name=agent_name)
 
     @staticmethod
     def _egress_launch(client, user_id: str, conversation_id: str, *,
@@ -272,12 +297,23 @@ class _InteractiveContainerSpawnMixin:
         from services.cc_interactive_event_service import get_or_create_cc_interactive_event_service
 
         workdir = client._get_session_workdir(conversation_id, agent_name, user_id)
+        # Relay execution (docs/RELAY_CLI_EXECUTION_PLAN.md): resolved first,
+        # so a missing relay fails before any credential slot is touched.
+        relay_rt = self._relay_runtime(client, user_id, conversation_id, agent_name)
+        if relay_rt is not None:
+            relay_rt.prepare()
         # pool_index is claimed exclusively by ensure_started (1 login = 1 live
         # container) so two concurrent containers never share a single-use OAuth
         # refresh_token. -1 only when called outside the pool (legacy/tests).
         client._setup_credentials(workdir, pool_index=pool_index,
                                    user_id=user_id, conversation_id=conversation_id)
         mcp_path, internal_token = client._setup_mcp_config(workdir, user_id, conversation_id, agent_name)
+        if relay_rt is not None:
+            # The container reaches PawFlow through the relay's tunnel.
+            mcp_file = Path(workdir) / ".mcp.json"
+            if mcp_file.is_file():
+                mcp_file.write_text(relay_rt.runtime_url(
+                    mcp_file.read_text(encoding="utf-8")), encoding="utf-8")
         observation_mode = self._observation_mode_for(client)
         managed = observation_mode == MANAGED_MCP_OBSERVATION_MODE
         provider = self._client_provider(client) or "claude-code-interactive"
@@ -299,6 +335,11 @@ class _InteractiveContainerSpawnMixin:
             client, user_id, conversation_id,
             mitm_hosts=(() if managed
                         else (upstream_host, "api.anthropic.com")))
+        if relay_rt is not None:
+            egress_env = {key: relay_rt.runtime_url(str(value))
+                          for key, value in egress_env.items()}
+            egress_proxy = relay_rt.runtime_url(egress_proxy)
+            anthropic_base_url = relay_rt.runtime_url(anthropic_base_url)
         from core.cli_process_config import shell_cli_environment
         cli_environment = shell_cli_environment(
             client, managed=egress_env, user_id=user_id,
@@ -313,6 +354,8 @@ class _InteractiveContainerSpawnMixin:
         event_url, event_token, event_service = get_or_create_cc_interactive_event_service()
         host_ip = get_host_ip()
         event_url = event_url.replace("localhost", host_ip).replace("127.0.0.1", host_ip)
+        if relay_rt is not None:
+            event_url = relay_rt.runtime_url(event_url)
         session_token = uuid.uuid4().hex
         event_service.register_session(
             session_token,
@@ -327,7 +370,7 @@ class _InteractiveContainerSpawnMixin:
         name = self._spawn_container(
             user_id=user_id, conversation_id=conversation_id,
             agent_name=agent_name, upstream_host=upstream_host,
-            intercept=not managed)
+            intercept=not managed, relay_runtime=relay_rt)
         physical_container_workdir = self._physical_container_workdir(
             user_id, conversation_id, agent_name)
         container_workdir = self._container_workdir(user_id, conversation_id, agent_name)
@@ -347,6 +390,8 @@ class _InteractiveContainerSpawnMixin:
             observation_mode=observation_mode,
             launch_revision=MANAGED_MCP_LAUNCH_REVISION if managed else "",
             egress=egress_sig,
+            execution_relay=self._execution_relay_ref(client),
+            runtime_id=relay_rt.runtime_id if relay_rt is not None else "",
         )
 
         try:
@@ -401,7 +446,7 @@ class _InteractiveContainerSpawnMixin:
 
     def _spawn_container(self, *, user_id: str = "", conversation_id: str = "",
                          agent_name: str = "", upstream_host: str = "api.anthropic.com",
-                         intercept: bool = True) -> str:
+                         intercept: bool = True, relay_runtime=None) -> str:
         session_root = self._session_root()
         session_root.mkdir(parents=True, exist_ok=True)
         project_root = Path(__file__).resolve().parents[1]
@@ -424,15 +469,21 @@ class _InteractiveContainerSpawnMixin:
                 (src, dst) for src, dst in runtime_files
                 if src.name not in self._INTERCEPTION_RUNTIME_FILES]
         pkg_dir = project_root / "pawflow_relay"
-        # Bind-mount the skill repository scope dirs read-only so SKILL.md
-        # asset references (${CLAUDE_SKILL_DIR}/...) resolve inside the
-        # persistent interactive container, like the batch claude-code pool.
-        try:
-            from core.cli_workspace_mounts import build_skill_mount_args
-            mounts += build_skill_mount_args(
-                conversation_id, agent_name, user_id=user_id)
-        except Exception:
-            logger.debug("[cci-live] skill mount args failed", exc_info=True)
+        if relay_runtime is not None:
+            # On a relay host nothing is bind-mounted from the server: the
+            # container mounts its session view, /filestore and /skills
+            # itself (relay_runtime.start_session_view).
+            mounts = []
+        else:
+            # Bind-mount the skill repository scope dirs read-only so SKILL.md
+            # asset references (${CLAUDE_SKILL_DIR}/...) resolve inside the
+            # persistent interactive container, like the batch claude-code pool.
+            try:
+                from core.cli_workspace_mounts import build_skill_mount_args
+                mounts += build_skill_mount_args(
+                    conversation_id, agent_name, user_id=user_id)
+            except Exception:
+                logger.debug("[cci-live] skill mount args failed", exc_info=True)
         if not ca_private_key_is_host_only([m.split(":", 1)[0] for m in mounts if isinstance(m, str)]):
             raise RuntimeError("Refusing to mount CC interactive CA private key")
 
@@ -445,6 +496,8 @@ class _InteractiveContainerSpawnMixin:
         host_redirect = (
             ["--add-host", f"{upstream_host or 'api.anthropic.com'}:127.0.0.1"]
             if intercept else [])
+        placement = (relay_runtime.run_args() if relay_runtime is not None
+                     else apparmor_security_opts(image))
         run_args = [
             "-d", "--rm", "--name", name, "--init",
             *pawflow_container_labels(self._container_kind()),
@@ -452,7 +505,7 @@ class _InteractiveContainerSpawnMixin:
             *host_redirect,
             "--add-host", "host.docker.internal:host-gateway",
             "--cap-add", "SYS_ADMIN",
-            *apparmor_security_opts(image),
+            *placement,
             "--shm-size", "512m",
             "--tmpfs", "/tmp:rw,nosuid,size=512m",  # nosec B108 - Docker tmpfs mount target inside ephemeral container.
             "--user", "root",
@@ -460,13 +513,35 @@ class _InteractiveContainerSpawnMixin:
             image,
             "infinity",
         ]
+        if relay_runtime is not None:
+            from core.cli_runtime import registry as _runtime_registry
+            _runtime_registry.bind(name, relay_runtime.backend,
+                                   on_release=relay_runtime.release)
         result = _docker(docker_cmd() + ["run"] + run_args,  # nosec B603
                                 capture_output=True, text=True, timeout=30)
         if result.returncode != 0:
+            if relay_runtime is not None:
+                from core.cli_runtime import registry as _runtime_registry
+                _runtime_registry.unbind(name)
             raise RuntimeError(f"Failed to spawn CC interactive container: {result.stderr[:500]}")
-        self._copy_runtime_files(name, runtime_files, pkg_dir)
-        _docker(docker_cmd() + ["exec", "--user", "root", name, "chronyd"],  # nosec B603
-                       capture_output=True, timeout=5)
+        if relay_runtime is None:
+            self._copy_runtime_files(name, runtime_files, pkg_dir)
+            _docker(docker_cmd() + ["exec", "--user", "root", name, "chronyd"],  # nosec B603
+                    capture_output=True, timeout=5)
+            return name
+        try:
+            relay_runtime.copy_in(
+                name, runtime_files,
+                packages=[(pkg_dir, "/opt/pawflow/pawflow_relay")])
+            _docker(docker_cmd() + ["exec", "--user", "root", name, "chronyd"],  # nosec B603
+                    capture_output=True, timeout=5)
+            user_slot = "/".join(self._physical_container_workdir(
+                user_id, conversation_id, agent_name).split("/")[:3])
+            relay_runtime.start_session_view(name, user_slot)
+        except Exception:
+            _docker(docker_cmd() + ["rm", "-f", name],  # nosec B603
+                    capture_output=True, timeout=15)
+            raise
         return name
 
     @staticmethod
@@ -716,6 +791,12 @@ class _InteractiveContainerSpawnMixin:
         quoted = " ".join(shlex.quote(a) for a in args)
         drop_privs = (f"setpriv --reuid={self.run_uid} --regid={self.run_gid} "
                       "--clear-groups --")
+        chown_step = f"chown -R {self.run_uid}:{self.run_gid} tasks projects"
+        from core.cli_runtime.registry import backend_for
+        if backend_for(name) is not None:
+            # A relay-hosted session view (FUSE, served by PawFlow) has no
+            # ownership to change: every op runs as the server's uid.
+            chown_step = f"({chown_step} 2>/dev/null || true)"
         endpoint_env = (
             f"ANTHROPIC_BASE_URL={shlex.quote(anthropic_base_url)} "
             if anthropic_base_url else "")
@@ -749,8 +830,7 @@ class _InteractiveContainerSpawnMixin:
             # run_uid. Sharing one uid lets both the CLI and server-side tools
             # (the memory-skill `write` via the combined-fs) write here without
             # an EACCES across the uid boundary.
-            f"mkdir -p tasks projects && chown -R {self.run_uid}:{self.run_gid} "
-            "tasks projects && ("
+            f"mkdir -p tasks projects && {chown_step} && ("
             f"{drop_privs} tmux kill-session -t pawflow 2>/dev/null || true; "
             f"{drop_privs} tmux new-session -d -s pawflow -x 220 -y 50 "
             f"'env {cli_environment + ' ' if cli_environment else ''}"

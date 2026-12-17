@@ -1,6 +1,13 @@
 # Relay CLI Execution (first slice) — Implementation Plan
 
-Status: **in progress**. Decision 2026-12-17 (Quentin): run the CLI provider
+Status: **in progress** — steps 1-3 shipped (Docker routing and policy,
+reverse tunnel, in-container session view) and `claude-code-interactive` /
+`cc_mcp` start on a relay through `cli_execution_relay`. Not yet: the
+webchat terminal of a relay-hosted container (the action returns the
+`docker exec -it ... tmux attach -t pawflow` command to run in the relay's
+host terminal), the other providers, and the relay-side `cli_runtime`
+policy action. Orphans of a previous server run are removed from the relay
+when the next container starts there. Decision 2026-12-17 (Quentin): run the CLI provider
 containers on a relay's host instead of the PawFlow server, starting with a
 small slice compatible with the full design in
 [REMOTE_CLI_COMPUTE_POOL_PLAN.md](REMOTE_CLI_COMPUTE_POOL_PLAN.md).

@@ -615,6 +615,18 @@ class LLMConnectionService(BaseService):
                     "PawFlow server instead of failing the call."
                 ),
             },
+            "cli_execution_relay": {
+                "type": "string", "default": "",
+                "description": (
+                    "CLI providers: run this service's CLI containers with "
+                    "the Docker of this relay's host instead of the PawFlow "
+                    "server (relay started with --allow-local and "
+                    "--allow-exec; Linux, Windows/WSL or macOS Docker). Relay "
+                    "id or expression. Empty = the server. A missing relay "
+                    "fails the call; it never falls back to the server. "
+                    "Currently Claude Code interactive and cc_mcp."
+                ),
+            },
             "default_model": {
                 "type": "string", "default": "",
                 "description": "Default model name",
@@ -1536,7 +1548,17 @@ class LLMConnectionService(BaseService):
                     "vision_thinking_budget": {"visible": True},
                 }
             },
-        ] + self._hosted_mcp_rules()
+        ] + self._hosted_mcp_rules() + self._cli_execution_rules()
+
+    # Providers whose containers can run on a relay host today
+    # (docs/RELAY_CLI_EXECUTION_PLAN.md); the field is hidden elsewhere.
+    _CLI_EXECUTION_RELAY_PROVIDERS = ("claude-code-interactive", "cc_mcp")
+
+    def _cli_execution_rules(self) -> list:
+        others = [p for p in self.PROVIDERS
+                  if p not in self._CLI_EXECUTION_RELAY_PROVIDERS]
+        return [{"when": {"provider": others},
+                 "set": {"cli_execution_relay": {"visible": False}}}]
 
     # Fields a hosted MCP service (core/hosted_mcp_spec.py) uses; every other
     # field is hidden for it, and these are hidden for every other provider.

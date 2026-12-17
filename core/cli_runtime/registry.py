@@ -12,33 +12,45 @@ from __future__ import annotations
 
 import subprocess  # nosec B404 - Docker process control.
 import threading
-from typing import Callable, Dict, Sequence
+from typing import Callable, Dict, Optional, Sequence
 
 _lock = threading.Lock()
-_by_name: Dict[str, object] = {}
+_by_name: Dict[str, tuple] = {}
 
 # `docker exec` options that take a value.
 _EXEC_VALUE_FLAGS = frozenset({"-u", "--user", "-e", "--env", "-w",
                                "--workdir", "--env-file", "--detach-keys"})
 
 
-def bind(name: str, backend) -> None:
-    """Route every later Docker command naming ``name`` to ``backend``."""
+def bind(name: str, backend, on_release: Optional[Callable[[], None]] = None) -> None:
+    """Route every later Docker command naming ``name`` to ``backend``.
+
+    ``on_release`` runs once when the container is removed (its runtime
+    token is revoked there).
+    """
     if not name:
         raise ValueError("container name is required")
     with _lock:
-        _by_name[name] = backend
+        _by_name[name] = (backend, on_release)
 
 
 def unbind(name: str) -> None:
     with _lock:
-        _by_name.pop(name, None)
+        entry = _by_name.pop(name, None)
+    if entry is not None and entry[1] is not None:
+        try:
+            entry[1]()
+        except Exception:
+            import logging
+            logging.getLogger(__name__).debug(
+                "runtime release of %s failed", name, exc_info=True)
 
 
 def backend_for(name: str):
     """The relay backend of ``name``, or None for a server container."""
     with _lock:
-        return _by_name.get(name)
+        entry = _by_name.get(name)
+    return entry[0] if entry is not None else None
 
 
 def container_name_of(args: Sequence[str]) -> str:
@@ -87,13 +99,17 @@ def docker_run(args: Sequence[str], local: Callable[..., subprocess.CompletedPro
     + a, **kw)``; it runs everything that is not bound to a relay.
     """
     args = list(args)
-    backend = backend_for(container_name_of(args))
+    name = container_name_of(args)
+    backend = backend_for(name)
     if backend is None:
         return local(args, **kwargs)
-    return backend.run(
+    result = backend.run(
         args, timeout=kwargs.get("timeout") or 30,
         input=kwargs.get("input"), env=kwargs.get("env"),
         text=bool(kwargs.get("text", False)))
+    if args[0] == "rm" and result.returncode == 0:
+        unbind(name)
+    return result
 
 
 def _reset_for_tests() -> None:

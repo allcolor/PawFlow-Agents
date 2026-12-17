@@ -1353,12 +1353,23 @@ class InteractiveClaudeCodePool(_InteractiveContainerSpawnMixin):
         return True
 
     def _load_buffer(self, state: InteractiveContainer, text: str) -> bool:
-        cmd = docker_cmd() + [
-            "exec", "-i", "--user", self._user_spec(), state.name,
-            "tmux", "load-buffer", "-",
-        ]
+        from core.cli_runtime.registry import backend_for
+        if backend_for(state.name) is not None:
+            # A relay execution host takes argv only (no stdin): the text
+            # goes to tmux as one argument.
+            cmd = docker_cmd() + [
+                "exec", "--user", self._user_spec(), state.name,
+                "tmux", "set-buffer", "--", text,
+            ]
+            stdin = None
+        else:
+            cmd = docker_cmd() + [
+                "exec", "-i", "--user", self._user_spec(), state.name,
+                "tmux", "load-buffer", "-",
+            ]
+            stdin = text.encode("utf-8")
         try:
-            r = _docker(cmd, input=text.encode("utf-8"), capture_output=True, timeout=15)  # nosec B603
+            r = _docker(cmd, input=stdin, capture_output=True, timeout=15)  # nosec B603
         except subprocess.TimeoutExpired:
             state.last_error = "tmux load-buffer timed out after 15s"
             return False

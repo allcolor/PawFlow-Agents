@@ -27,7 +27,7 @@ _SPAWNED_LABEL = "org.pawflow.spawned=1"
 _SERVER_LABEL = "org.pawflow.server-id="
 _FORBIDDEN_RUN_FLAGS = frozenset({
     "--privileged", "--pid", "--ipc", "--uts", "--userns", "--cgroupns",
-    "--volumes-from", "--mount", "--security-opt", "--cap-drop",
+    "--volumes-from", "--mount", "--cap-drop",
     "--device-cgroup-rule", "--gpus",
 })
 _ALLOWED_CAPS = frozenset({"SYS_ADMIN"})
@@ -38,8 +38,11 @@ _RUN_VALUE_FLAGS = frozenset({
     "--device", "--shm-size", "--tmpfs", "--user", "-u", "--entrypoint",
     "--cpus", "--memory", "-m", "-e", "--env", "-w", "--workdir",
     "--network", "--memory-swap", "--pids-limit", "--restart", "--hostname",
-    "--ulimit", "--stop-timeout",
+    "--ulimit", "--stop-timeout", "--security-opt",
 })
+# The in-container FUSE session view needs mount(2); docker-default
+# AppArmor denies it on Linux hosts. Nothing else is accepted.
+_ALLOWED_SECURITY_OPTS = frozenset({"apparmor=unconfined"})
 _RUN_BOOL_FLAGS = frozenset({"-d", "--detach", "--rm", "--init", "-i", "-t",
                              "-it", "--interactive", "--tty"})
 
@@ -126,6 +129,8 @@ def _validate_run(args: List[str], *, server_id: str, image_prefixes:
         elif name == "--network" and (
                 value == "host" or value.startswith("container:")):
             raise RuntimePolicyError(f"network not allowed: {value}")
+        elif name == "--security-opt" and value not in _ALLOWED_SECURITY_OPTS:
+            raise RuntimePolicyError(f"security option not allowed: {value}")
         elif name in ("-e", "--env") and "=" in value:
             # Values travel in the request environment, never in argv.
             key = value.split("=", 1)[0]

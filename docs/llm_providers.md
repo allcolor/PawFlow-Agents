@@ -409,6 +409,17 @@ The managed variants reuse the canonical OAuth pools: `cc_mcp` uses
 available on their matching managed provider. See the
 [managed provider how-to](https://pawflow.allcolor.org/howtos.html#managed-mcp-providers).
 
+### CLI containers on a relay host
+
+`cli_execution_relay` (shown for `claude-code-interactive` and `cc_mcp`)
+names a connected relay whose host runs the service's CLI containers with
+its own Docker (Linux, Windows/WSL or macOS; relay started with
+`--allow-local --allow-exec`, image `pawflow-claude-code` built there).
+The container mounts its session files from PawFlow and reaches PawFlow
+through the relay's reverse tunnel. A missing or disconnected relay fails
+the turn; it never falls back to the server. See
+[RELAY_CLI_EXECUTION_PLAN.md](RELAY_CLI_EXECUTION_PLAN.md).
+
 ## Non-user message delivery
 
 All provider families receive non-user work through the same durable agent

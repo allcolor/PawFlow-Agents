@@ -216,6 +216,23 @@ def _handle_sf_k6(self, action, body, store, user_id, flowfile, _helpers):
                     "error": f"No live interactive tmux session for agent '{agent_name}'"
                 }).encode())
                 return [flowfile]
+            from core.cli_runtime.registry import backend_for
+            _relay_backend = backend_for(state.name)
+            if _relay_backend is not None:
+                # A relay-hosted container's tmux lives on the relay host;
+                # the webchat viewer for it is not wired yet
+                # (docs/RELAY_CLI_EXECUTION_PLAN.md, section 8).
+                attach = (f"docker exec -it --user {pool._user_spec()} "
+                          f"{state.name} tmux attach -t pawflow")
+                flowfile.set_content(json.dumps({
+                    "error": ("This agent runs on relay "
+                              f"'{getattr(_relay_backend, 'relay_id', '')}'. "
+                              "Open that relay's host terminal and run: "
+                              f"{attach}"),
+                    "relay_id": getattr(_relay_backend, "relay_id", ""),
+                    "attach_command": attach,
+                }).encode())
+                return [flowfile]
             terminal_kind = (
                 "hmcp" if isinstance(pool, HostedMcpPool)
                 else "codexi" if isinstance(pool, CodexInteractivePool)

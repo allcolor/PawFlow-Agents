@@ -48,8 +48,8 @@ def _service_rules():
 
 def test_hosted_service_shows_only_hosted_fields():
     service, rules = _service_rules()
-    hosted_rule = rules[-1]
-    assert hosted_rule["when"] == {"provider": list(HOSTED_MCP_PROVIDERS)}
+    hosted_rule = next(r for r in rules
+                       if r["when"] == {"provider": list(HOSTED_MCP_PROVIDERS)})
     visible = {name for name, flags in hosted_rule["set"].items()
                if flags["visible"]}
     assert visible == set(service._HOSTED_MCP_FIELDS)
@@ -59,7 +59,8 @@ def test_hosted_service_shows_only_hosted_fields():
 
 def test_hosted_fields_hidden_for_other_providers():
     _service, rules = _service_rules()
-    other_rule = rules[-2]
+    other_rule = next(r for r in rules if "hosted_readonly" in r["set"]
+                      and "claude-code" in r["when"].get("provider", []))
     assert "claude-code" in other_rule["when"]["provider"]
     assert not set(other_rule["when"]["provider"]) & set(HOSTED_MCP_PROVIDERS)
     assert other_rule["set"] == {

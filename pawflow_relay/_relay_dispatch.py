@@ -58,6 +58,11 @@ from pawflow_relay._relay_egress import (
     egress_send as _eg_send,
     egress_close as _eg_close,
 )
+from pawflow_relay._relay_runtime_tunnel import (
+    runtime_listen as _rt_listen,
+    runtime_send as _rt_send,
+    runtime_close as _rt_close,
+)
 from pawflow_relay import service_tunnels as _service_tunnels
 from pawflow_relay import scratchdir as _scratchdir
 from pawflow_relay import website_browser as _website_browser
@@ -251,6 +256,21 @@ def _h_egress_close(ctx, msg, on_output=None):
     return _eg_close(ctx.state, msg)
 
 
+def _h_runtime_listen(ctx, msg, on_output=None):
+    def _rt_frame(_frame, _opcode=0x01):
+        with ctx.send_lock:
+            ctx.ws_frame_send(ctx.ws_sock_ref[0], _frame, _opcode)
+    return _rt_listen(ctx.state, msg, _rt_frame, allow_exec=ctx.allow_exec)
+
+
+def _h_runtime_send(ctx, msg, on_output=None):
+    return _rt_send(ctx.state, msg)
+
+
+def _h_runtime_close(ctx, msg, on_output=None):
+    return _rt_close(ctx.state, msg)
+
+
 def _h_start_desktop(ctx, msg, on_output=None):
     if not ctx.allow_exec:
         return _EXEC_DENIED
@@ -375,6 +395,9 @@ _DISPATCH = {
     "egress_open": _h_egress_open,
     "egress_send": _h_egress_send,
     "egress_close": _h_egress_close,
+    "runtime_listen": _h_runtime_listen,
+    "runtime_send": _h_runtime_send,
+    "runtime_close": _h_runtime_close,
     "start_desktop": _h_start_desktop,
     "stop_desktop": _h_stop_desktop,
     "desktop_status": _h_desktop_status,

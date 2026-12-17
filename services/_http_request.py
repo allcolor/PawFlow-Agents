@@ -369,9 +369,9 @@ class _RequestHandler(BaseHTTPRequestHandler):
 
         # Private-only routes: reject public IPs immediately
         if _is_private_only:
-            from core.relay_proxy_auth import is_private_ip
+            from core.relay_proxy_auth import is_internal_peer
             _src_ip = self.client_address[0] if self.client_address else ""
-            if not is_private_ip(_src_ip):
+            if not is_internal_peer(_src_ip):
                 self.send_response(403)
                 self.send_header("Content-Type", "application/json")
                 self.end_headers()

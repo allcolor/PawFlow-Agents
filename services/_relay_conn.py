@@ -657,6 +657,12 @@ class _RelayConnMixin:
             return
         if mtype in ('result', 'error'):
             service._resolve_pending(msg)
+        elif mtype == 'rt_open':
+            from services.runtime_tunnel import handle_open
+            handle_open(service, str(msg.get('session_id') or ''))
+        elif mtype == 'rt_close':
+            from services.runtime_tunnel import dispatch_close
+            dispatch_close(service._service_id, str(msg.get('session_id') or ''))
         elif mtype == 'progress':
             service._dispatch_progress(msg)
         elif mtype == 'exec_output':
@@ -721,7 +727,8 @@ class _RelayConnMixin:
         """
         from pawflow_relay.binary_channel import (
             CHANNEL_ATTACHMENT, CHANNEL_CODE_SERVER_WS, CHANNEL_DESKTOP_AUDIO,
-            CHANNEL_DESKTOP_WS, CHANNEL_EGRESS, CHANNEL_HTTP_CHUNK, decode)
+            CHANNEL_DESKTOP_WS, CHANNEL_EGRESS, CHANNEL_HTTP_CHUNK,
+            CHANNEL_RUNTIME, decode)
         try:
             channel, opcode, stream_id, payload = decode(frame)
         except ValueError as exc:
@@ -750,6 +757,9 @@ class _RelayConnMixin:
             elif channel == CHANNEL_EGRESS:
                 from services.llm_egress_proxy import dispatch_egress_data
                 dispatch_egress_data(relay_id, stream_id, payload)
+            elif channel == CHANNEL_RUNTIME:
+                from services.runtime_tunnel import dispatch_data
+                dispatch_data(relay_id, stream_id, payload)
         except Exception as exc:
             logger.debug('Binary relay frame dispatch failed (channel %s): %s',
                          channel, exc, exc_info=True)

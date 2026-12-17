@@ -51,3 +51,6 @@ class RelayWorkerState:
     local_desktop_started_at: Optional[float] = None
     # LLM egress tunnels (egress_open): session id -> {"sock", "reader"}
     egress_sessions: Dict[str, dict] = field(default_factory=dict)
+    # Reverse runtime tunnel (runtime_listen): listener and session id -> {"sock"}
+    runtime_listener: Optional[dict] = None
+    runtime_sessions: Dict[str, dict] = field(default_factory=dict)

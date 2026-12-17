@@ -32,7 +32,7 @@ from pawflow_relay.proc_registry import kill_inflight_proc
 from pawflow_relay._relay_session import close_frame_info
 from pawflow_relay.binary_channel import (
     CHANNEL_ATTACHMENT, CHANNEL_CODE_SERVER_WS, CHANNEL_DESKTOP_WS,
-    CHANNEL_EGRESS, CHANNEL_HTTP_CHUNK, AttachmentAssembler,
+    CHANNEL_EGRESS, CHANNEL_HTTP_CHUNK, CHANNEL_RUNTIME, AttachmentAssembler,
     decode as _decode_binary,
     encode as _encode_binary, pack_message)
 from pawflow_relay.command_ledger import LEDGER, RUN, RUNNING
@@ -74,11 +74,11 @@ _TERMINAL_IO_ACTIONS = frozenset({
 #: paused browser, a slow link -- stalled every other command of the relay.
 _STREAM_IO_ACTIONS = frozenset({
     "cs_ws_send", "cs_ws_close", "desktop_ws_send", "desktop_ws_close",
-    "egress_close"})
+    "egress_close", "runtime_close"})
 
 #: Stream closes that retire their stream's FIFO once it has drained.
 _STREAM_CLOSE_ACTIONS = frozenset({
-    "cs_ws_close", "desktop_ws_close", "egress_close"})
+    "cs_ws_close", "desktop_ws_close", "egress_close", "runtime_close"})
 
 #: Log threshold for a command that had to wait for a worker. It is a diagnostic,
 #: not a limit: nothing is cancelled or refused when it is crossed.
@@ -284,6 +284,9 @@ class ConnSession:
                    "frame": payload}
         elif channel == CHANNEL_EGRESS:
             msg = {"action": "egress_send", "session_id": stream_id,
+                   "payload": payload}
+        elif channel == CHANNEL_RUNTIME:
+            msg = {"action": "runtime_send", "session_id": stream_id,
                    "payload": payload}
         else:
             sys.stderr.write(

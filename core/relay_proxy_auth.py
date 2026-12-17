@@ -124,3 +124,17 @@ def is_private_ip(ip: str) -> bool:
         return True
     # Docker default bridge is commonly 172.17.x — already covered by 172.16-31
     return False
+
+
+def is_internal_peer(address: str) -> bool:
+    """A private IP, or a CLI container reaching PawFlow through a relay's
+    reverse runtime tunnel (synthetic ``runtime:<relay_id>`` address, see
+    services/runtime_tunnel.py).
+
+    Only for the private-only routes CLI containers use; each of them still
+    requires its own token. Never a substitute for ``is_private_ip`` where an
+    address is trusted by itself.
+    """
+    if isinstance(address, str) and address.startswith("runtime:"):
+        return True
+    return is_private_ip(address)

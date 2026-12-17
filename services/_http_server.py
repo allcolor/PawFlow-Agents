@@ -177,8 +177,8 @@ class _HTTPServerWithRegistry(ThreadingMixIn, HTTPServer):
             # services.llm_egress_proxy.
             from services.llm_egress_proxy import is_proxy_request
             if is_proxy_request(data):
-                from core.relay_proxy_auth import is_private_ip
-                if not is_private_ip(client_address[0] if client_address else ""):
+                from core.relay_proxy_auth import is_internal_peer
+                if not is_internal_peer(client_address[0] if client_address else ""):
                     return False
                 try:
                     sock.settimeout(None)
@@ -198,10 +198,10 @@ class _HTTPServerWithRegistry(ThreadingMixIn, HTTPServer):
                     "/ws/cc-interactive/events/",
             )):
                 from core.internal_auth import validate_token
-                from core.relay_proxy_auth import is_private_ip
+                from core.relay_proxy_auth import is_internal_peer
 
                 remote = client_address[0] if client_address else ""
-                if is_private_ip(remote):
+                if is_internal_peer(remote):
                     headers = {}
                     for line in data.decode(
                             "latin-1", errors="replace").split("\r\n")[1:]:
@@ -479,8 +479,8 @@ class _HTTPServerWithRegistry(ThreadingMixIn, HTTPServer):
             _is_private_only = bool(entry and entry.private_only)
 
             if _is_private_only:
-                from core.relay_proxy_auth import is_private_ip
-                if not is_private_ip(_remote):
+                from core.relay_proxy_auth import is_internal_peer
+                if not is_internal_peer(_remote):
                     sock.sendall(b"HTTP/1.1 403 Forbidden\r\n\r\n")
                     sock.close()
                     return

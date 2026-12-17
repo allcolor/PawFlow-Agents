@@ -241,7 +241,7 @@ def handle_proxy_connection(sock, client_address, data: bytes) -> None:
     tunnel's sink owns the socket and closes it once its queue is flushed.
     """
     from core.llm_egress import verify_token
-    from core.relay_proxy_auth import is_private_ip
+    from core.relay_proxy_auth import is_internal_peer
 
     src_ip = client_address[0] if client_address else ""
 
@@ -249,7 +249,7 @@ def handle_proxy_connection(sock, client_address, data: bytes) -> None:
         _reply(sock, status, message, extra)
         _close(sock)
 
-    if not is_private_ip(src_ip):
+    if not is_internal_peer(src_ip):
         logger.warning("egress proxy: rejected public source %s", src_ip)
         _refuse("403 Forbidden", "egress proxy is private")
         return

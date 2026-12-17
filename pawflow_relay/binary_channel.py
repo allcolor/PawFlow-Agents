@@ -55,10 +55,15 @@ CHANNEL_EGRESS = 6
 """Raw TCP bytes of one LLM egress tunnel (``egress_open``); the stream id is
 the tunnel session id. Both directions."""
 
+CHANNEL_RUNTIME = 7
+"""Raw TCP bytes of one reverse runtime tunnel (a CLI container on the relay
+host calling PawFlow, ``rt_open``); the stream id is the tunnel session id.
+Both directions."""
+
 CHANNELS = frozenset({
     CHANNEL_DESKTOP_WS, CHANNEL_DESKTOP_AUDIO,
     CHANNEL_CODE_SERVER_WS, CHANNEL_HTTP_CHUNK, CHANNEL_ATTACHMENT,
-    CHANNEL_EGRESS,
+    CHANNEL_EGRESS, CHANNEL_RUNTIME,
 })
 
 _BIN_REF = "$pawflow_bin"

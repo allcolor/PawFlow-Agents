@@ -201,6 +201,41 @@ The launch code builds container URLs with a `runtime_host()` helper:
 `get_host_ip()` and the main port for local execution,
 `pawflow-runtime:19995` for relay execution.
 
+### Process streams (dial-back)
+
+Stream providers keep a `docker exec -i` open for a whole turn. On a relay
+host the pools get the same `Popen` API through a dial-back stream
+(`core/cli_runtime/relay_stdio.py`, decision 2026-12-17, option B), with
+no new relay channel:
+
+1. `registry.docker_popen` sees a `docker exec` on a relay-bound container
+   and calls `relay_stdio.launch`: it registers a stream (id and a
+   single-use secret) and returns a `RelayStdioProcess` whose
+   `stdin`/`stdout`/`stderr` are real OS pipes (text mode, `bufsize`,
+   `stderr=STDOUT` as with `Popen`);
+2. it runs on the relay (`cli_runtime`) `docker exec -d <options without
+   -i/-t> -e PAWFLOW_STDIO_TOKEN <name> python3
+   /opt/pawflow/pawflow_relay/stdio_dialback.py --url
+   wss://pawflow-runtime:<port>/ws/runtime-stdio/<id> -- <command>`; the
+   secret travels by name in the request environment;
+3. the dial-back agent (`pawflow_relay/stdio_dialback.py`) connects back
+   through the runtime tunnel, registers with the secret
+   (`services/runtime_stdio_endpoint.py`, private-only route, one use) and
+   runs the command in its own session.
+
+Frames: binary, first byte `0` stdin, `1` stdout, `2` stderr; text JSON
+control `started {pid}` and `exit {code}` (container to PawFlow),
+`stdin_eof` and `signal {signal}` (PawFlow to container). `kill()` and
+`terminate()` behave like killing the local `docker exec` client: the
+process reads as dead at once (pipes closed, `returncode = -signal`) and
+the signal goes to the command's process group. A stream lost without an
+exit reads as exit code 255; a dial-back agent that loses PawFlow kills its
+command. A command that does not connect back within 30 s fails the start.
+
+On every relay Docker command, `-e NAME=value` options are moved into the
+request environment (`split_env_values`): values never appear in an argv
+the relay runs or logs.
+
 ## 8. Terminal viewer and prompt injection
 
 - Prompt injection, probes and tmux control are short `docker exec`

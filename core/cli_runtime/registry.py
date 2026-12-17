@@ -76,6 +76,23 @@ def docker_run(args: Sequence[str], local: Callable[..., subprocess.CompletedPro
     return result
 
 
+def docker_popen(args: Sequence[str], local: Callable[..., object], **kwargs):
+    """``Popen(docker <args>)`` where the named container lives.
+
+    ``local`` is the caller's ``lambda a, **kw: subprocess.Popen(docker_cmd()
+    + a, **kw)``. A `docker exec` on a relay-bound container becomes a
+    dial-back stream (core.cli_runtime.relay_stdio) with the same Popen API.
+    """
+    args = list(args)
+    backend = backend_for(container_name_of(args))
+    if backend is None:
+        return local(args, **kwargs)
+    if not args or args[0] != "exec":
+        raise ValueError("only `docker exec` streams run on a relay host")
+    from core.cli_runtime.relay_stdio import launch
+    return launch(backend, args[1:], **kwargs)
+
+
 def _reset_for_tests() -> None:
     with _lock:
         _by_name.clear()

@@ -95,6 +95,19 @@ def container_name_of(args: Sequence[str]) -> str:
     return names[-1] if names else ""
 
 
+def split_exec_args(args: Sequence[str]):
+    """``(options, container, command)`` of a `docker exec` argv given
+    without the `exec` verb; ``container`` is '' when there is none."""
+    args = [str(a) for a in args]
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if not arg.startswith("-"):
+            return args[:i], arg, args[i + 1:]
+        i += 2 if arg in _EXEC_VALUE_FLAGS else 1
+    return args, "", []
+
+
 def _split_flag(arg: str):
     if arg.startswith("--") and "=" in arg:
         name, value = arg.split("=", 1)
@@ -264,3 +277,42 @@ def env_names(args: Sequence[str]) -> List[str]:
 
 def pick_env(env: Mapping[str, str], names: Sequence[str]) -> Dict[str, str]:
     return {name: str(env[name]) for name in names if name in env}
+
+
+def split_env_values(args: Sequence[str]):
+    """Move `-e NAME=value` of a `run`/`exec` into an environment.
+
+    Returns ``(argv, env)`` where every option `-e NAME=value` placed before
+    the image/container became `-e NAME` and ``env[NAME] = value``: values
+    never appear in a command line the relay runs or logs. Arguments after
+    the image/container belong to the command and are left untouched.
+    """
+    args = [str(a) for a in args]
+    if not args or args[0] not in ("run", "exec"):
+        return args, {}
+    value_flags = _RUN_VALUE_FLAGS if args[0] == "run" else _EXEC_VALUE_FLAGS
+    out, env = [args[0]], {}
+    i = 1
+    while i < len(args):
+        arg = args[i]
+        if not arg.startswith("-"):
+            out.extend(args[i:])
+            break
+        name, inline = _split_flag(arg)
+        if name in ("-e", "--env"):
+            value = inline if inline is not None else (
+                args[i + 1] if i + 1 < len(args) else "")
+            i += 1 if inline is not None else 2
+            if "=" in value:
+                key, val = value.split("=", 1)
+                env[key] = val
+                value = key
+            out.extend(["-e", value])
+            continue
+        out.append(arg)
+        if name in value_flags and inline is None and i + 1 < len(args):
+            out.append(args[i + 1])
+            i += 2
+        else:
+            i += 1
+    return out, env

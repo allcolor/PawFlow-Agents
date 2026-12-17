@@ -19,6 +19,7 @@ from typing import Mapping, Optional, Protocol, Sequence
 from pawflow_relay.cli_runtime_policy import (  # noqa: F401 - re-exported
     env_names,
     pick_env,
+    split_env_values,
     validate_docker_args,
 )
 
@@ -96,6 +97,10 @@ class RelayDockerBackend:
                 f"execution relay '{self.relay_id}' is not connected")
 
     def run(self, args, *, timeout=30, input=None, env=None, text=True):
+        # Values of `-e NAME=value` travel in the request environment,
+        # never in an argv the relay runs or logs.
+        args, inline_env = split_env_values(args)
+        env = {**dict(env or {}), **inline_env}
         argv = validate_docker_args(
             args, server_id=self._server_id,
             image_prefixes=self._image_prefixes,

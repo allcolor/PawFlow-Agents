@@ -61,6 +61,9 @@ class RelayRuntime:
                 f"tunnel: {(reply or {}).get('error') if isinstance(reply, dict) else reply}")
         self.tunnel_host = str(reply["host"])
         self.tunnel_port = int(reply["port"])
+        # Later commands find their runtime from the bound backend
+        # (core.cli_runtime.relay_stdio dials back through this tunnel).
+        self.backend.runtime = self
         self.reap_orphans()
         ensure_runtime_fs_route()
         self.runtime_id = uuid.uuid4().hex
@@ -107,6 +110,10 @@ class RelayRuntime:
     def fs_url(self) -> str:
         return (f"wss://{RUNTIME_HOST}:{self.tunnel_port}"
                 f"/ws/runtime-fs/{self.runtime_id}")
+
+    def stdio_url(self, stream_id: str) -> str:
+        return (f"wss://{RUNTIME_HOST}:{self.tunnel_port}"
+                f"/ws/runtime-stdio/{stream_id}")
 
     # -- files ------------------------------------------------------------
 

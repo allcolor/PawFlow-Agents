@@ -615,6 +615,12 @@ class _RelayHostHelperMixin:
                 shell = os.environ.get("SHELL", "/bin/bash")
 
         session_id = f"local_term_{_uuid.uuid4().hex[:8]}"
+        # Default: an interactive shell. A relay-hosted CLI container's
+        # terminal attaches to its tmux instead (validated, nothing else).
+        command = [shell]
+        if req.get("argv") is not None:
+            from pawflow_relay._relay_runtime_tunnel import validate_attach_argv
+            command = validate_attach_argv(req.get("argv"))
 
         # Same environment as a `bash` tool call on this host: the process
         # environment plus the server-resolved variables and secrets.
@@ -633,7 +639,7 @@ class _RelayHostHelperMixin:
                 fcntl.ioctl(slave, termios.TIOCSWINSZ, winsize)
                 env["TERM"] = "xterm-256color"
                 proc = _sp.Popen(  # nosec B603
-                    [shell], stdin=slave, stdout=slave, stderr=slave,
+                    command, stdin=slave, stdout=slave, stderr=slave,
                     cwd=self.directory, preexec_fn=os.setsid,
                     close_fds=True, env=env)
                 os.close(slave)
@@ -660,7 +666,7 @@ class _RelayHostHelperMixin:
                         "[Relay] winpty unavailable; using redirected "
                         f"terminal process: {exc}")
                     proc = _sp.Popen(  # nosec B603
-                        [shell], stdin=_sp.PIPE, stdout=_sp.PIPE,
+                        command, stdin=_sp.PIPE, stdout=_sp.PIPE,
                         stderr=_sp.STDOUT, cwd=self.directory, bufsize=0,
                         env=env,
                         creationflags=getattr(
@@ -685,7 +691,7 @@ class _RelayHostHelperMixin:
                         proc.kill()
                 else:
                     pty_proc = PtyProcess.spawn(
-                        [shell], cwd=self.directory,
+                        command, cwd=self.directory,
                         dimensions=(rows, cols), env=env)
 
                     def _read():

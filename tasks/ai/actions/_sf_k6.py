@@ -219,18 +219,28 @@ def _handle_sf_k6(self, action, body, store, user_id, flowfile, _helpers):
             from core.cli_runtime.registry import backend_for
             _relay_backend = backend_for(state.name)
             if _relay_backend is not None:
-                # A relay-hosted container's tmux lives on the relay host;
-                # the webchat viewer for it is not wired yet
-                # (docs/RELAY_CLI_EXECUTION_PLAN.md, section 8).
-                attach = (f"docker exec -it --user {pool._user_spec()} "
-                          f"{state.name} tmux attach -t pawflow")
+                # A relay-hosted container's tmux lives on the relay host: a
+                # host terminal of that relay attaches to it (the host helper
+                # accepts only this command, see
+                # pawflow_relay._relay_runtime_tunnel.validate_attach_argv).
+                from services.terminal_proxy import register_terminal
+                _relay_svc = _relay_backend._relay
+                _relay_id = getattr(_relay_backend, "relay_id", "")
+                _opened = _relay_svc._request(
+                    "open_local_terminal", cols=220, rows=50,
+                    argv=["docker", "exec", "-it", "--user", pool._user_spec(),
+                          state.name, "tmux", "attach", "-t", "pawflow"])
+                _session_id = (_opened.get("session_id", "")
+                               if isinstance(_opened, dict) else str(_opened))
+                _term_token = register_terminal(
+                    _session_id, _relay_id, relay_service=_relay_svc,
+                    owner_user_id=user_id,
+                    login_session_id=flowfile.get_attribute("auth.session_id") or "")
+                _ensure_terminal_routes(flowfile)
                 flowfile.set_content(json.dumps({
-                    "error": ("This agent runs on relay "
-                              f"'{getattr(_relay_backend, 'relay_id', '')}'. "
-                              "Open that relay's host terminal and run: "
-                              f"{attach}"),
-                    "relay_id": getattr(_relay_backend, "relay_id", ""),
-                    "attach_command": attach,
+                    "ok": True, "session_id": _session_id, "token": _term_token,
+                    "relay_id": _relay_id, "container": state.name,
+                    "fixed_cols": 220, "fixed_rows": 50,
                 }).encode())
                 return [flowfile]
             terminal_kind = (

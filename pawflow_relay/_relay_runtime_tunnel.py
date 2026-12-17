@@ -21,6 +21,7 @@ Running containers is execution: the listener requires ``--allow-exec``.
 import json
 import logging
 import os
+import re
 import socket
 import sys
 import threading
@@ -32,6 +33,24 @@ _log = logging.getLogger(__name__)
 
 DEFAULT_PORT = 19995
 _RECV_SIZE = 65536
+_USER_SPEC = re.compile(r"^\d{1,10}:\d{1,10}$")
+_CONTAINER = re.compile(r"^pf-[A-Za-z0-9_.-]{1,120}$")
+
+
+def validate_attach_argv(argv) -> list:
+    """The only command a host terminal may run instead of a shell: attach
+    to the tmux of a PawFlow CLI container on this host.
+
+    ``docker exec -it --user <uid:gid> pf-<name> tmux attach -t pawflow``
+    """
+    if (not isinstance(argv, list) or len(argv) != 10
+            or not all(isinstance(a, str) for a in argv)):
+        raise ValueError("invalid terminal command")
+    if (argv[:4] != ["docker", "exec", "-it", "--user"]
+            or not _USER_SPEC.match(argv[4]) or not _CONTAINER.match(argv[5])
+            or argv[6:] != ["tmux", "attach", "-t", "pawflow"]):
+        raise ValueError("terminal command must attach to a PawFlow container")
+    return list(argv)
 
 
 def _advertised_host() -> str:

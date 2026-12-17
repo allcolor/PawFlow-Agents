@@ -956,6 +956,20 @@ class LLMConnectionService(BaseService):
                     "resolved for the user/conversation when a CLI process starts."
                 ),
             },
+            "hosted_readonly": {
+                "type": "boolean", "default": False,
+                "description": (
+                    "Hosted MCP agents only: the client's workspace relay "
+                    "is read-only for PawFlow tools."
+                ),
+            },
+            "hosted_allow_exec": {
+                "type": "boolean", "default": False,
+                "description": (
+                    "Hosted MCP agents only: PawFlow tools may run commands "
+                    "in the client's container workspace."
+                ),
+            },
             "codex_config_toml": {
                 "type": "string", "required": False, "default": "",
                 "multiline": True,
@@ -1521,6 +1535,36 @@ class LLMConnectionService(BaseService):
                     "vision_max_tokens": {"visible": True},
                     "vision_thinking_budget": {"visible": True},
                 }
+            },
+        ] + self._hosted_mcp_rules()
+
+    # Fields a hosted MCP service (core/hosted_mcp_spec.py) uses; every other
+    # field is hidden for it, and these are hidden for every other provider.
+    _HOSTED_MCP_FIELDS = (
+        "provider", "default_model", "egress_relay", "egress_relay_local",
+        "egress_fallback", "docker_image", "docker_cpu_limit",
+        "docker_memory_limit", "cli_environment", "hosted_readonly",
+        "hosted_allow_exec",
+    )
+
+    def _hosted_mcp_rules(self) -> list:
+        from core.hosted_mcp_spec import HOSTED_MCP_PROVIDERS
+        fields = list(self.get_parameter_schema())
+        others = [p for p in self.PROVIDERS if p not in HOSTED_MCP_PROVIDERS]
+        return [
+            {
+                "when": {"provider": others},
+                "set": {"hosted_readonly": {"visible": False},
+                        "hosted_allow_exec": {"visible": False}},
+            },
+            {
+                "when": {"provider": list(HOSTED_MCP_PROVIDERS)},
+                "set": {
+                    name: ({"visible": True}
+                           if name in self._HOSTED_MCP_FIELDS
+                           else {"visible": False})
+                    for name in fields
+                },
             },
         ]
 

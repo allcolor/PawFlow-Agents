@@ -143,6 +143,10 @@ def _handle_sf_k6(self, action, body, store, user_id, flowfile, _helpers):
                 row["provider"] = "antigravity-interactive"
                 row.setdefault("live", True)
                 sessions.append(row)
+            # Hosted MCP agents run their client in a PawFlow tmux too.
+            from core.hosted_mcp_pool import HostedMcpPool
+            sessions.extend(HostedMcpPool.instance().list_sessions(
+                user_id, conversation_id, service_id=service_id))
             sessions.sort(
                 key=lambda row: float(row.get("last_used", 0) or 0),
                 reverse=True)
@@ -173,8 +177,13 @@ def _handle_sf_k6(self, action, body, store, user_id, flowfile, _helpers):
             # interactive twin: cc_mcp in the Claude pool, codex_mcp in the
             # Codex pool.
             from core.managed_mcp_spec import managed_mcp_pool_family
+            from core.hosted_mcp_spec import is_hosted_mcp_provider
+            from core.hosted_mcp_pool import HostedMcpPool
             pool_family = managed_mcp_pool_family(provider)
-            if pool_family == "codex-interactive":
+            if is_hosted_mcp_provider(provider):
+                # A hosted MCP client's tmux is also named "pawflow".
+                pools = [HostedMcpPool.instance()]
+            elif pool_family == "codex-interactive":
                 pools = [CodexInteractivePool.instance()]
             elif pool_family == "claude-code-interactive":
                 pools = [InteractiveClaudeCodePool.instance()]
@@ -208,7 +217,9 @@ def _handle_sf_k6(self, action, body, store, user_id, flowfile, _helpers):
                 }).encode())
                 return [flowfile]
             terminal_kind = (
-                "codexi" if isinstance(pool, CodexInteractivePool) else "cci")
+                "hmcp" if isinstance(pool, HostedMcpPool)
+                else "codexi" if isinstance(pool, CodexInteractivePool)
+                else "cci")
             session_id = f"{terminal_kind}_term_{uuid.uuid4().hex[:12]}"
             # Every interactive tmux pool creates and pins its window to this
             # grid. The viewer PTY and xterm must match it exactly: fitting xterm

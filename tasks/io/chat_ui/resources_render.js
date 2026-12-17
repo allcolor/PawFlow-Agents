@@ -218,6 +218,14 @@ function _renderResourcesData(data) {
           });
           liveHtml += '</div>';
         }
+        // Hosted MCP agent: its client runs in a PawFlow container.
+        var aSvc = (data.services || []).find(function(s) {
+          return String(s.service_id || '') === String(aLlm);
+        });
+        if (aSvc && typeof isHostedMcpProvider === 'function'
+            && isHostedMcpProvider(aSvc.provider)) {
+          liveHtml += hostedMcpControlsHtml(aName);
+        }
       });
     } else {
       liveHtml += '<div style="margin-left:8px;font-size:11px;color:var(--pf-muted);">' + escapeHtml(t('noAgents')) + ' <span style="color:var(--pf-accent);cursor:pointer;" onclick="showAddAgentToConvDialog()">+ ' + escapeHtml(t('add')) + '</span></div>';

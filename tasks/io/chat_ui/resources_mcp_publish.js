@@ -196,10 +196,19 @@ function _publishedMcpRender(state) {
   }).join('') : '<div style="color:var(--pf-muted);">' + escapeHtml(t('mcpPublishNoKeys')) + '</div>';
   const allowlist = server && Array.isArray(server.tool_allowlist)
     ? server.tool_allowlist.join(', ') : '';
+  // A hosted agent's client is started by PawFlow (hosted_mcp.js): its
+  // publication and its "hosted" key are managed, not handed to a user.
+  const hostedNote = (typeof isHostedMcpProvider === 'function'
+      && typeof _agentLlmProvider === 'function'
+      && isHostedMcpProvider(_agentLlmProvider(selected)))
+    ? '<div style="color:var(--pf-accent-2);font-size:12px;margin-bottom:12px;">'
+      + escapeHtml(t('mcpPublishHostedNote')) + '</div>'
+    : '';
 
   overlay.innerHTML = '<div class="exec-dialog" style="width:min(720px,92vw);max-height:88vh;overflow:auto;">'
     + '<h3>' + escapeHtml(t('mcpPublishTitle')) + '</h3>'
     + '<div style="color:var(--pf-muted);font-size:12px;margin-bottom:12px;">' + escapeHtml(t('mcpPublishDescription')) + '</div>'
+    + hostedNote
     + '<label style="display:block;margin-bottom:10px;">' + escapeHtml(t('agent'))
     + '<select id="publishedMcpAgent" onchange="_publishedMcpSelectAgent(this.value)" style="display:block;width:100%;margin-top:4px;">'
     + agentOptions + '</select></label>'

@@ -94,7 +94,9 @@ async function cmdAgentTmux(agentName) {
   // Managed MCP providers (cc_mcp, codex_mcp) own the same tmux as their
   // interactive twins; the server resolves the pool from the provider.
   const tmuxProviders = ['claude-code-interactive', 'codex-interactive', 'cc_mcp', 'codex_mcp'];
-  if (tmuxProviders.indexOf(provider) === -1) {
+  // Hosted MCP clients (hosted_*) run in a PawFlow tmux named the same way.
+  const hosted = typeof isHostedMcpProvider === 'function' && isHostedMcpProvider(provider);
+  if (!hosted && tmuxProviders.indexOf(provider) === -1) {
     addMsg('system', t('ccInteractiveTerminalNoLive'));
     return true;
   }

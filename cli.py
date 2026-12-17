@@ -373,6 +373,15 @@ def cmd_start(args):
     except Exception as _re:
         logger.warning(f"[boot-recovery] scan failed: {_re}")
 
+    # Hosted MCP agents left running: their containers were reaped with the
+    # previous process; restart them in the background (core/hosted_mcp_pool).
+    try:
+        from core.hosted_mcp_pool import HostedMcpPool
+        HostedMcpPool.instance().resume_all()
+    except Exception as _hm_err:
+        logger.warning("[hosted-mcp] resume failed: %s", _hm_err,
+                       exc_info=True)
+
     # 2. Keep main thread alive, handle Ctrl+C gracefully
     _shutting_down = False
 

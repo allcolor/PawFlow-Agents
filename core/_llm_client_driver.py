@@ -14,6 +14,7 @@ from typing import List, Optional
 
 from core.token_counter import count_messages_tokens, truncate_tokens
 from core.llm_providers.acp import ACP_PROVIDERS
+from core.hosted_mcp_spec import HOSTED_MCP_NOT_CALLABLE, is_hosted_mcp_provider
 from core._llm_types import (
     NO_REPLAY_PROVIDERS,
     AgentSuperseded,
@@ -172,6 +173,9 @@ class _LLMClientDriverMixin:
         Returns:
             LLMResponse with content and/or tool_calls populated.
         """
+        if is_hosted_mcp_provider(self.provider):
+            raise LLMClientError(
+                HOSTED_MCP_NOT_CALLABLE.format(provider=self.provider))
         if not self.api_key and self.provider not in ("claude-code", "claude-code-interactive", "antigravity-interactive", "codex-app-server", "codex-interactive", "gemini", *ACP_PROVIDERS, "opencode", "cc_mcp", "codex_mcp", "agy_mcp"):
             raise LLMClientError("api_key is required")
         if self.provider not in self.PROVIDERS:
@@ -504,6 +508,9 @@ class _LLMClientDriverMixin:
 
         Supports both OpenAI and Anthropic streaming.
         """
+        if is_hosted_mcp_provider(self.provider):
+            raise LLMClientError(
+                HOSTED_MCP_NOT_CALLABLE.format(provider=self.provider))
         if not self.api_key and self.provider not in ("claude-code", "claude-code-interactive", "antigravity-interactive", "codex-app-server", "codex-interactive", "gemini", *ACP_PROVIDERS, "opencode", "cc_mcp", "codex_mcp", "agy_mcp"):
             raise LLMClientError("api_key is required")
 

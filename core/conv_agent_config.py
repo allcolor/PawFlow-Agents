@@ -160,6 +160,15 @@ def set_agent_config(conv_id: str, agent_name: str,
             config.pop("assigned_skills", None)
     existing = configs.get(resolved_name, {})
     existing.update(config)
+    if "llm_service" in config and existing.get("llm_service"):
+        # A hosted MCP service is never callable as an LLM: its agent is
+        # the MCP client in a PawFlow container (core/hosted_mcp_spec.py).
+        from core.hosted_mcp_spec import service_is_hosted_mcp
+        if service_is_hosted_mcp(
+                str(existing["llm_service"]),
+                user_id=str(store.resolve_owner(conv_id) or ""),
+                conversation_id=conv_id):
+            existing["runtime_kind"] = "external_mcp"
     if (existing.get("runtime_kind") or "llm") == "workflow":
         from core.workflow_agent_resources import bind_agent_workflow
         owner_id = str(store.resolve_owner(conv_id) or "")

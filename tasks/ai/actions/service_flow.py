@@ -71,6 +71,7 @@ from tasks.ai.actions._sf_k9 import _handle_sf_k9
 from tasks.ai.actions._sf_acp_registry import _handle_sf_acp_registry
 from tasks.ai.actions._sf_desktop import _handle_sf_desktop
 from tasks.ai.actions._sf_native_cli import _handle_sf_native_cli
+from tasks.ai.actions._sf_hosted_mcp import _handle_sf_hosted_mcp
 
 logger = logging.getLogger(__name__)
 
@@ -103,6 +104,11 @@ _RELAY_ACTION_ROLES = {
     "desktop_stop_request": "read",
     "desktop_attach": "write",
     "desktop_stop_confirm": "write",
+    # Hosted MCP agents (core/hosted_mcp_pool.py): starting a container and
+    # minting a publication key is the owner's; status is read-only.
+    "hosted_mcp_start": "owner",
+    "hosted_mcp_stop": "owner",
+    "hosted_mcp_status": "read",
 }
 
 _CONVERSATION_REQUIRED_RELAY_ACTIONS = frozenset({
@@ -110,6 +116,9 @@ _CONVERSATION_REQUIRED_RELAY_ACTIONS = frozenset({
     "desktop_stop_request",
     "desktop_attach",
     "desktop_stop_confirm",
+    "hosted_mcp_start",
+    "hosted_mcp_stop",
+    "hosted_mcp_status",
 })
 
 
@@ -311,7 +320,7 @@ def _handle_service_flow(self, action, body, store, user_id, flowfile):
     for _handler in (_handle_sf_k1, _handle_sf_k2, _handle_sf_k3, _handle_sf_k4,
                      _handle_sf_k5, _handle_sf_k6, _handle_sf_k7, _handle_sf_k8,
                      _handle_sf_k9, _handle_sf_acp_registry, _handle_sf_desktop,
-                     _handle_sf_native_cli):
+                     _handle_sf_native_cli, _handle_sf_hosted_mcp):
         _res = _handler(self, action, body, store, user_id, flowfile, _helpers)
         if _res is not _UNHANDLED:
             return _res

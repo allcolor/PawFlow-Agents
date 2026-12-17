@@ -33,6 +33,7 @@ from core.llm_providers import (
     LLMGeminiMixin,
 )
 from core.llm_providers.acp import ACP_PROVIDERS
+from core.hosted_mcp_spec import HOSTED_MCP_PROVIDERS
 from core.llm_providers.cursor_acp import LLMCursorAcpMixin
 from core.llm_providers.grok_build_acp import LLMGrokBuildAcpMixin
 from core.llm_providers.opencode import LLMOpenCodeMixin
@@ -105,7 +106,9 @@ class LLMClient(
         max_retries: Number of retries on transient errors
     """
 
-    PROVIDERS = ("openai", "openai-responses", "azure-openai", "copilot", "omniroute", "anthropic", "claude-code", "claude-code-interactive", "antigravity-interactive", "codex-app-server", "codex-interactive", "gemini", "acp", "antigravity-acp", "cursor-acp", "grok-build-acp", "opencode", "cc_mcp", "codex_mcp", "agy_mcp")
+    # hosted_* providers configure a hosted MCP client container
+    # (core/hosted_mcp_spec.py); complete()/stream() refuse them.
+    PROVIDERS = ("openai", "openai-responses", "azure-openai", "copilot", "omniroute", "anthropic", "claude-code", "claude-code-interactive", "antigravity-interactive", "codex-app-server", "codex-interactive", "gemini", "acp", "antigravity-acp", "cursor-acp", "grok-build-acp", "opencode", "cc_mcp", "codex_mcp", "agy_mcp", *HOSTED_MCP_PROVIDERS)
 
     DEFAULT_URLS = {
         "openai": "https://api.openai.com",

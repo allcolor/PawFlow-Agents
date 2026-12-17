@@ -167,12 +167,17 @@ def _terminal_env(session_id: str, kind: str, target: str,
 
 
 def _run_tmux(session_path: Path, client: str, command: list[str],
-              env: dict, cwd: str, marker_path: Path) -> int:
+              env: dict, cwd: str, marker_path: Path, *,
+              session_name: str = "", detach: bool = False) -> int:
     tmux = shutil.which("tmux")
     if not tmux:
         raise ValueError(
             "tmux is required for persistent PawFlow MCP terminals on POSIX")
-    name = terminal_session_name(session_path, client)
+    if session_name and (len(session_name) > 80
+                         or not set(session_name) <= _SAFE_TMUX_TARGET_CHARS
+                         or ":" in session_name or "." in session_name):
+        raise ValueError("invalid tmux session name")
+    name = session_name or terminal_session_name(session_path, client)
     target = f"{name}:0.0"
     exists = subprocess.run(  # nosec B603
         [tmux, "has-session", "-t", name],
@@ -183,11 +188,23 @@ def _run_tmux(session_path: Path, client: str, command: list[str],
         child_env.update(terminal_env)
         exported = ["env", *[f"{key}={value}" for key, value in terminal_env.items()],
                     *command]
+        # A detached session (hosted container) has no client to size it:
+        # pin the grid the PawFlow terminal viewer uses.
+        size = ["-x", "220", "-y", "50"] if detach else []
         created = subprocess.run(  # nosec B603
-            [tmux, "new-session", "-d", "-s", name, "-c", cwd,
+            [tmux, "new-session", "-d", "-s", name, *size, "-c", cwd,
              shlex.join(exported)], env=child_env)
         if created.returncode:
             raise RuntimeError("tmux could not create the PawFlow MCP session")
+        if detach:
+            for option in (("window-size", "manual"),
+                           ("aggressive-resize", "off")):
+                subprocess.run(  # nosec B603
+                    [tmux, "set-window-option", "-t", name, *option],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    env=env)
+    if detach:
+        return 0
     return subprocess.call([tmux, "attach-session", "-t", name], env=env)  # nosec B603
 
 
@@ -453,6 +470,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--session", required=True)
     parser.add_argument("--client", choices=sorted(CLIENT_BINARIES))
     parser.add_argument("--binary", default="")
+    parser.add_argument(
+        "--detach", action="store_true",
+        help="POSIX: start the client's tmux session without attaching "
+             "(used by PawFlow-hosted containers)")
+    parser.add_argument(
+        "--tmux-session", default="",
+        help="POSIX: tmux session name instead of the derived one")
     attach = parser.add_mutually_exclusive_group()
     attach.add_argument(
         "--attach-pid", type=int, default=0,
@@ -501,7 +525,8 @@ def main(argv: list[str] | None = None) -> int:
             return _run_windows(
                 session_path, args.client, command, env, cwd, marker_path)
         return _run_tmux(
-            session_path, args.client, command, env, cwd, marker_path)
+            session_path, args.client, command, env, cwd, marker_path,
+            session_name=args.tmux_session, detach=args.detach)
     except ValueError as exc:
         print(f"[pawflow-mcp] {exc}", file=sys.stderr)
         return 2

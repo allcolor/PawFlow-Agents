@@ -218,6 +218,7 @@ class TestServiceSchema:
 
     def test_cli_environment_and_codex_fragments_are_scoped(self):
         from services.llm_connection import LLMConnectionService
+        from core.hosted_mcp_spec import HOSTED_MCP_PROVIDERS
         service = LLMConnectionService.__new__(LLMConnectionService)
         schema = service.get_parameter_schema()
         assert {"cli_environment", "codex_config_toml", "codex_models_json"} <= set(schema)
@@ -228,6 +229,7 @@ class TestServiceSchema:
             ["antigravity-acp"], ["claude-code"], ["claude-code-interactive"],
             ["cc_mcp"], ["antigravity-interactive"], ["codex-app-server"],
             ["codex-interactive"], ["codex_mcp"], ["gemini"],
+            list(HOSTED_MCP_PROVIDERS),
         ]
         toml_visible = [r["when"]["provider"] for r in rules
                         if r["set"].get("codex_config_toml", {}).get("visible")]

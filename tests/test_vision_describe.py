@@ -560,8 +560,12 @@ def test_llm_connection_schema_and_rules_expose_vision_llm_service():
     assert show_rules[-1]["when"] == {"supports_vision": ["false", False]}
     assert show_rules[-1]["set"].get("vision_max_tokens", {}).get("visible") is True
     # supports_vision is configurable for every provider (CLI base_url can
-    # point at a non-vision model)
+    # point at a non-vision model). Hosted MCP services are not LLM services:
+    # no base_url, no model call, so the field is hidden for them only.
+    from core.hosted_mcp_spec import HOSTED_MCP_PROVIDERS
     for rule in rules:
+        if rule["when"] == {"provider": list(HOSTED_MCP_PROVIDERS)}:
+            continue
         vis = rule["set"].get("supports_vision", {}).get("visible")
         assert vis is not False
 

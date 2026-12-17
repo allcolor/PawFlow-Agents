@@ -624,7 +624,7 @@ class LLMConnectionService(BaseService):
                     "--allow-exec; Linux, Windows/WSL or macOS Docker). Relay "
                     "id or expression. Empty = the server. A missing relay "
                     "fails the call; it never falls back to the server. "
-                    "Currently Claude Code interactive and cc_mcp."
+                    "Claude Code and Codex interactive, cc_mcp, codex_mcp."
                 ),
             },
             "default_model": {
@@ -1552,7 +1552,8 @@ class LLMConnectionService(BaseService):
 
     # Providers whose containers can run on a relay host today
     # (docs/RELAY_CLI_EXECUTION_PLAN.md); the field is hidden elsewhere.
-    _CLI_EXECUTION_RELAY_PROVIDERS = ("claude-code-interactive", "cc_mcp")
+    _CLI_EXECUTION_RELAY_PROVIDERS = ("claude-code-interactive", "cc_mcp",
+                                      "codex-interactive", "codex_mcp")
 
     def _cli_execution_rules(self) -> list:
         others = [p for p in self.PROVIDERS

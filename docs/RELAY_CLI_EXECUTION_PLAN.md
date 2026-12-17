@@ -1,12 +1,12 @@
 # Relay CLI Execution (first slice) — Implementation Plan
 
 Status: **in progress** — steps 1-3 shipped (Docker routing and policy,
-reverse tunnel, in-container session view) and `claude-code-interactive` /
-`cc_mcp` start on a relay through `cli_execution_relay`. Not yet: the
-webchat terminal of a relay-hosted container (the action returns the
-`docker exec -it ... tmux attach -t pawflow` command to run in the relay's
-host terminal), the other providers, and the relay-side `cli_runtime`
-policy action. Orphans of a previous server run are removed from the relay
+reverse tunnel, in-container session view); `claude-code-interactive`,
+`cc_mcp`, `codex-interactive` and `codex_mcp` start on a relay through
+`cli_execution_relay`, and their webchat terminal is a relay host terminal
+limited to `docker exec -it --user <uid:gid> pf-<name> tmux attach -t
+pawflow`. Not yet: Antigravity, hosted MCP agents, the stream providers and
+the relay-side `cli_runtime` policy action. Orphans of a previous server run are removed from the relay
 when the next container starts there. Decision 2026-12-17 (Quentin): run the CLI provider
 containers on a relay's host instead of the PawFlow server, starting with a
 small slice compatible with the full design in

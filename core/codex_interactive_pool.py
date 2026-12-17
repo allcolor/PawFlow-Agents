@@ -189,6 +189,11 @@ class _CodexInteractiveSpawnMixin(_InteractiveContainerSpawnMixin):
 
         workdir = client._codex_get_session_workdir(
             conversation_id, agent_name, user_id)
+        # Relay execution (docs/RELAY_CLI_EXECUTION_PLAN.md): resolved first,
+        # so a missing relay fails before any credential slot is touched.
+        relay_rt = self._relay_runtime(client, user_id, conversation_id, agent_name)
+        if relay_rt is not None:
+            relay_rt.prepare()
         client._codex_setup_credentials(
             workdir, pool_index=pool_index, user_id=user_id,
             conversation_id=conversation_id)
@@ -200,6 +205,10 @@ class _CodexInteractiveSpawnMixin(_InteractiveContainerSpawnMixin):
             workdir, user_id, conversation_id, agent_name,
             trusted_project=self._container_workdir(
                 user_id, conversation_id, agent_name))
+        if relay_rt is not None and _mcp_path and Path(_mcp_path).is_file():
+            # The container reaches PawFlow through the relay's tunnel.
+            Path(_mcp_path).write_text(relay_rt.runtime_url(
+                Path(_mcp_path).read_text(encoding="utf-8")), encoding="utf-8")
 
         observation_mode = self._observation_mode_for(client)
         managed = observation_mode == MANAGED_MCP_OBSERVATION_MODE
@@ -220,6 +229,11 @@ class _CodexInteractiveSpawnMixin(_InteractiveContainerSpawnMixin):
         egress_sig, egress_env, egress_proxy = self._egress_launch(
             client, user_id, conversation_id,
             mitm_hosts=(() if managed else (upstream_host,)))
+        if relay_rt is not None:
+            egress_env = {key: relay_rt.runtime_url(str(value))
+                          for key, value in egress_env.items()}
+            egress_proxy = relay_rt.runtime_url(egress_proxy)
+            codex_base_url = relay_rt.runtime_url(codex_base_url)
         from core.cli_process_config import shell_cli_environment
         cli_environment = shell_cli_environment(
             client, managed=egress_env, user_id=user_id,
@@ -233,6 +247,8 @@ class _CodexInteractiveSpawnMixin(_InteractiveContainerSpawnMixin):
         host_ip = get_host_ip()
         event_url = event_url.replace(
             "localhost", host_ip).replace("127.0.0.1", host_ip)
+        if relay_rt is not None:
+            event_url = relay_rt.runtime_url(event_url)
         session_token = uuid.uuid4().hex
         event_service.register_session(
             session_token, user_id=user_id, conversation_id=conversation_id,
@@ -243,7 +259,7 @@ class _CodexInteractiveSpawnMixin(_InteractiveContainerSpawnMixin):
         name = self._spawn_container(
             user_id=user_id, conversation_id=conversation_id,
             agent_name=agent_name, upstream_host=upstream_host,
-            intercept=not managed)
+            intercept=not managed, relay_runtime=relay_rt)
         physical_workdir = self._physical_container_workdir(
             user_id, conversation_id, agent_name)
         container_workdir = self._container_workdir(
@@ -259,7 +275,9 @@ class _CodexInteractiveSpawnMixin(_InteractiveContainerSpawnMixin):
             conv_id=conversation_id, provider=provider,
             observation_mode=observation_mode,
             launch_revision=MANAGED_MCP_LAUNCH_REVISION if managed else "",
-            egress=egress_sig)
+            egress=egress_sig,
+            execution_relay=self._execution_relay_ref(client),
+            runtime_id=relay_rt.runtime_id if relay_rt is not None else "")
         try:
             self._write_codex_hooks(workdir)
             if not managed:
@@ -357,6 +375,11 @@ class _CodexInteractiveSpawnMixin(_InteractiveContainerSpawnMixin):
         quoted = " ".join(shlex.quote(arg) for arg in args)
         drop_privs = (f"setpriv --reuid={self.run_uid} --regid={self.run_gid} "
                       "--clear-groups --")
+        chown_step = f"chown -R {self.run_uid}:{self.run_gid} .codex"
+        from core.cli_runtime.registry import backend_for
+        if backend_for(name) is not None:
+            # Relay-hosted session view (FUSE): ownership does not apply.
+            chown_step = f"({chown_step} 2>/dev/null || true)"
         endpoint_env = (
             f"OPENAI_BASE_URL={shlex.quote(codex_base_url)} "
             if codex_base_url else "")
@@ -367,7 +390,7 @@ class _CodexInteractiveSpawnMixin(_InteractiveContainerSpawnMixin):
             "mkdir -p /cc_sessions && "
             f"mount --bind {shlex.quote(user_slot)} /cc_sessions && "
             f"cd {shlex.quote(ns_workdir)} && "
-            f"mkdir -p .codex && chown -R {self.run_uid}:{self.run_gid} .codex && ("
+            f"mkdir -p .codex && {chown_step} && ("
             f"{drop_privs} tmux kill-session -t pawflow 2>/dev/null || true; "
             f"{drop_privs} tmux new-session -d -s pawflow -x 220 -y 50 "
             f"'env {cli_environment + ' ' if cli_environment else ''}"

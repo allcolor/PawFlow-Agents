@@ -243,7 +243,9 @@ class LLMOpenCodeMixin:
         parts = (config, model, OpenCodePool.image(), OpenCodePool.binary())
         # The execution relay (docs/RELAY_CLI_EXECUTION_PLAN.md) changes where
         # the runtime lives: its own runtime directory and container.
-        relay = str(self._cfg("cli_execution_relay", "") or "").strip()
+        getter = getattr(self, "_cfg", None)
+        relay = str((getter("cli_execution_relay", "") if callable(getter)
+                     else "") or "").strip()
         if relay:
             parts = (*parts, "relay:" + relay)
         # Unchanged digest without egress: stored sessions stay addressable.

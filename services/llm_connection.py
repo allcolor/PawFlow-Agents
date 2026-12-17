@@ -1556,7 +1556,8 @@ class LLMConnectionService(BaseService):
                                       "codex-interactive", "codex_mcp",
                                       "antigravity-interactive", "agy_mcp",
                                       "claude-code", "codex-app-server",
-                                      "gemini",
+                                      "gemini", "opencode", "cursor-acp",
+                                      "grok-build-acp",
                                       "hosted_cc", "hosted_codex", "hosted_agy",
                                       "hosted_opencode", "hosted_jcode",
                                       "hosted_pi", "hosted_hermes")

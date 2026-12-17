@@ -14,16 +14,21 @@ PROVIDERS = {
 }
 
 
+def native_cli_homes_dir() -> Path:
+    """Where native ACP CLI homes live, one per (provider, user, service)."""
+    from core.paths import RUNTIME_DIR
+    return RUNTIME_DIR / "sessions" / "native-cli" / "homes"
+
+
 def native_cli_home(provider: str, user_id: str, service_id: str) -> Path:
     if provider not in PROVIDERS or not user_id or not service_id:
         raise ValueError("Native CLI auth requires provider, user_id and service_id")
     if provider == "opencode":
         from core.opencode_pool import OpenCodePool
         return OpenCodePool.home_dir(user_id, service_id)
-    from core.paths import RUNTIME_DIR
     digest = hashlib.sha256(json.dumps(
         [provider, user_id, service_id], separators=(",", ":")).encode()).hexdigest()
-    home = RUNTIME_DIR / "sessions" / "native-cli" / "homes" / digest
+    home = native_cli_homes_dir() / digest
     home.mkdir(parents=True, exist_ok=True, mode=0o700)
     return home
 

@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import threading
 
 logger = logging.getLogger(__name__)
@@ -27,12 +28,12 @@ _registered_on = None
 class RuntimeFsHandlers:
     """The three FS handlers of one runtime, created on first use."""
 
-    def __init__(self, user_id: str, view: str = "sessions"):
+    def __init__(self, user_id: str, view: str = "sessions", scope: str = ""):
         if not user_id:
             raise ValueError("user_id is required")
         self.user_id = user_id
         self.view = view
-        self._session_roots = session_view_roots(view)
+        self._session_roots, self._session_slots = session_view_roots(view, scope)
         self._handlers = {}
 
     def for_method(self, method: str):
@@ -43,7 +44,8 @@ class RuntimeFsHandlers:
             if prefix == "sfs":
                 from services.relay_server_fs import RelayServerFs
                 self._handlers[prefix] = RelayServerFs(
-                    self.user_id, root_dirs=self._session_roots)
+                    self.user_id, root_dirs=self._session_roots,
+                    slots=self._session_slots)
             elif prefix == "ffs":
                 from services.relay_filestore_fs import RelayFileStoreFs
                 self._handlers[prefix] = RelayFileStoreFs(self.user_id)
@@ -60,16 +62,40 @@ class RuntimeFsHandlers:
         return handler.handle(method, args)
 
 
-def session_view_roots(view: str):
-    """The session roots of a runtime view (``runtime_token.VIEWS``).
+_DIGEST = re.compile(r"^[0-9a-f]{64}$")
 
-    None keeps RelayServerFs's default union of the CLI session slots.
+
+def session_view_roots(view: str, scope: str = ""):
+    """``(root_dirs, slots)`` of a runtime view (``runtime_token.VIEWS``).
+
+    ``root_dirs`` None keeps RelayServerFs's default union of the CLI
+    session slots; ``slots`` are exact directories derived from the token's
+    signed scope (digests only, never a path).
     """
     if view == "sessions":
-        return None
+        return None, None
     if view == "antigravity":
         from core.antigravity_observer_pool import AntigravityObserverPool
-        return {"antigravity": AntigravityObserverPool._base_dir()}
+        return {"antigravity": AntigravityObserverPool._base_dir()}, None
+    if view == "opencode":
+        home, _, runtime = scope.partition(":")
+        if not (_DIGEST.match(home) and _DIGEST.match(runtime)):
+            raise ValueError("opencode view requires two digests")
+        from core.opencode_pool import OpenCodePool
+        base = OpenCodePool.base_dir()
+        return None, {"home": base / "homes" / home,
+                      "runtime": base / "runtimes" / runtime}
+    if view == "native-acp":
+        # "<digest>": a native CLI home; "opencode:<digest>": the OpenCode
+        # auth home that native_cli_home uses for that provider.
+        kind, _, digest = scope.rpartition(":")
+        if kind not in ("", "opencode") or not _DIGEST.match(digest):
+            raise ValueError("native-acp view requires a home digest")
+        if kind == "opencode":
+            from core.opencode_pool import OpenCodePool
+            return None, {"home": OpenCodePool.base_dir() / "homes" / digest}
+        from core.native_cli_auth import native_cli_homes_dir
+        return None, {"home": native_cli_homes_dir() / digest}
     raise ValueError(f"unknown runtime session view: {view!r}")
 
 
@@ -124,7 +150,7 @@ async def serve(reader, writer, runtime_id: str) -> None:
         await _ws_send_frame(writer, json.dumps(
             {"type": "error", "error": "invalid runtime token"}).encode(), 0x01)
         return
-    handlers = RuntimeFsHandlers(claims.user_id, claims.view)
+    handlers = RuntimeFsHandlers(claims.user_id, claims.view, claims.scope)
     attachments = AttachmentAssembler()
     send_lock = asyncio.Lock()
     tasks = set()

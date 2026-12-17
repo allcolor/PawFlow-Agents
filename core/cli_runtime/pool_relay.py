@@ -43,19 +43,21 @@ def relay_runtime_for(client, *, user_id: str, conversation_id: str,
 
 
 def spawn_pool_container(relay_runtime, *, name: str, kind: str, image: str,
-                         run_flags: Iterable[str]) -> str:
+                         run_flags: Iterable[str], user_slot: str = "",
+                         extra_files: Iterable = ()) -> str:
     """Start ``name`` on the relay host, ready for ``docker exec``.
 
     ``run_flags`` are the pool's own `docker run` options (limits, user,
-    tmpfs, capabilities); bind mounts are not accepted on a relay host.
-    The container mounts the runtime owner's session view at
-    ``/cc_sessions_host/<user>``, ``/filestore`` and ``/skills``.
+    tmpfs, capabilities); a bind mount is accepted only from the relay's
+    own workspace root (policy on both sides).
+    The container mounts the runtime's session view at ``user_slot``
+    (default ``/cc_sessions_host/<user>``), ``/filestore`` and ``/skills``;
+    ``extra_files`` are (source, destination) runtime files beyond the
+    MCP bridge set.
     """
     from core.cli_runtime import registry
     from core.docker_utils import pawflow_container_labels
     run_flags = list(run_flags)
-    if "-v" in run_flags or "--volume" in run_flags:
-        raise ValueError("relay pool containers take no bind mount")
     relay_runtime.prepare()
     backend = relay_runtime.backend
     registry.bind(name, backend, on_release=relay_runtime.release)
@@ -71,11 +73,12 @@ def spawn_pool_container(relay_runtime, *, name: str, kind: str, image: str,
             f"Failed to spawn pool container {name} on relay "
             f"'{relay_runtime.relay_id}': {(result.stderr or '').strip()[:300]}")
     try:
-        relay_runtime.copy_in(name, RUNTIME_FILES, packages=RUNTIME_PACKAGES)
+        relay_runtime.copy_in(name, [*RUNTIME_FILES, *extra_files],
+                              packages=RUNTIME_PACKAGES)
         backend.run(["exec", "--user", "root", name, "chronyd"],
                     timeout=5, text=True)
         relay_runtime.start_session_view(
-            name, f"/cc_sessions_host/{relay_runtime.user_id}")
+            name, user_slot or f"/cc_sessions_host/{relay_runtime.user_id}")
     except Exception:
         removed = backend.run(["rm", "-f", name], timeout=15, text=True)
         if removed.returncode == 0:

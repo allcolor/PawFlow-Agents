@@ -172,7 +172,8 @@ class _RelayHostHelperMixin:
             # here again (pawflow_relay._host_cli_runtime).
             from pawflow_relay._host_cli_runtime import run_cli_runtime
             try:
-                result = run_cli_runtime(req)
+                result = run_cli_runtime(
+                    req, mount_roots=(os.path.abspath(self.directory),))
                 resp = json_line_dumps({"type": "result", "data": result}) + "\n"
             except Exception as exc:
                 self._log(f"[HostHelper] cli_runtime refused: {exc}")

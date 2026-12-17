@@ -26,7 +26,10 @@ DEFAULT_TTL_SECONDS = 7 * 24 * 3600
 # roots (services.runtime_fs_endpoint); no path ever comes from the token.
 #   sessions    - union of the Claude/Codex/Gemini CLI session slots
 #   antigravity - the Antigravity pool's session tree
-VIEWS = ("sessions", "antigravity")
+#   opencode    - one OpenCode auth home + one runtime directory (scope
+#                 "<home digest>:<runtime digest>")
+#   native-acp  - one native ACP CLI home (scope "<home digest>")
+VIEWS = ("sessions", "antigravity", "opencode", "native-acp")
 
 _revoked: Set[str] = set()
 _revoked_lock = threading.Lock()
@@ -41,6 +44,8 @@ class RuntimeClaims:
     relay_id: str
     expires_at: float
     view: str = "sessions"
+    # View-specific, signed selector of the directories served (digests).
+    scope: str = ""
 
 
 def _b64(data: bytes) -> str:
@@ -59,6 +64,7 @@ def _signing_key() -> bytes:
 def mint_runtime_token(*, runtime_id: str, user_id: str, conv_id: str,
                        agent_name: str, relay_id: str,
                        view: str = "sessions",
+                       scope: str = "",
                        ttl_seconds: float = DEFAULT_TTL_SECONDS,
                        now: Optional[float] = None) -> str:
     for name, value in (("runtime_id", runtime_id), ("user_id", user_id),
@@ -71,6 +77,7 @@ def mint_runtime_token(*, runtime_id: str, user_id: str, conv_id: str,
     body = _b64(json.dumps({
         "i": runtime_id, "u": user_id, "c": conv_id or "",
         "a": agent_name or "", "r": relay_id, "v": view, "e": int(expires),
+        "s": scope or "",
     }, separators=(",", ":"), sort_keys=True).encode("utf-8"))
     signed = f"{_TOKEN_VERSION}.{body}"
     sig = hmac.new(_signing_key(), signed.encode("ascii"), hashlib.sha256)
@@ -108,7 +115,7 @@ def verify_runtime_token(token: str, *, runtime_id: str = "",
         runtime_id=str(data["i"]), user_id=str(data["u"]),
         conv_id=str(data.get("c") or ""), agent_name=str(data.get("a") or ""),
         relay_id=str(data.get("r") or ""), expires_at=float(data.get("e") or 0),
-        view=view)
+        view=view, scope=str(data.get("s") or ""))
     if claims.expires_at <= (time.time() if now is None else now):
         return None
     if runtime_id and claims.runtime_id != runtime_id:

@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import io
 import logging
+import posixpath
 import re
 import tarfile
 import time
@@ -45,6 +46,8 @@ class RelayRuntime:
     tunnel_port: int = 0
     # Session view the container mounts (runtime_token.VIEWS).
     view: str = "sessions"
+    # Signed selector of the view's directories (digests), see the token.
+    scope: str = ""
 
     # -- setup ------------------------------------------------------------
 
@@ -70,7 +73,7 @@ class RelayRuntime:
         self.token = mint_runtime_token(
             runtime_id=self.runtime_id, user_id=self.user_id,
             conv_id=self.conversation_id, agent_name=self.agent_name,
-            relay_id=self.relay_id, view=self.view)
+            relay_id=self.relay_id, view=self.view, scope=self.scope)
 
     def run_args(self) -> list:
         """Extra `docker run` flags of a relay-hosted CLI container."""
@@ -114,6 +117,27 @@ class RelayRuntime:
     def stdio_url(self, stream_id: str) -> str:
         return (f"wss://{RUNTIME_HOST}:{self.tunnel_port}"
                 f"/ws/runtime-stdio/{stream_id}")
+
+    # -- workspace --------------------------------------------------------
+
+    def host_path(self, relay_path: str) -> str:
+        """The relay host path of a path under the relay's workspace root.
+
+        A relay serves its host directory ``host_root`` as ``root``
+        (``/workspace``); a container on that host binds the same directory
+        from ``host_root``. Paths outside the workspace are refused.
+        """
+        info = getattr(self.relay, "_relay_info", None) or {}
+        root = str(info.get("root") or "").rstrip("/")
+        host_root = str(info.get("host_root") or "").replace("\\", "/").rstrip("/")
+        if not root or not host_root:
+            raise RelayRuntimeUnavailable(
+                f"execution relay '{self.relay_id}' did not report its workspace roots")
+        path = posixpath.normpath(str(relay_path or ""))
+        if path != root and not path.startswith(root + "/"):
+            raise ValueError(
+                f"{relay_path} is outside the workspace {root} of relay '{self.relay_id}'")
+        return host_root + path[len(root):]
 
     # -- files ------------------------------------------------------------
 
@@ -253,7 +277,16 @@ def resolve_relay_runtime(get, *, user_id: str, conversation_id: str,
         raise RelayRuntimeUnavailable(
             f"execution relay '{raw}' belongs to another user")
     backend = RelayDockerBackend(
-        relay, relay_id=raw, server_id=get_server_id(), mount_roots=())
+        relay, relay_id=raw, server_id=get_server_id(),
+        mount_roots=_workspace_roots(relay))
     return RelayRuntime(relay_id=raw, relay=relay, backend=backend,
                         user_id=user_id, conversation_id=conversation_id,
                         agent_name=agent_name, view=view)
+
+
+def _workspace_roots(relay) -> tuple:
+    """The only host directory a relay container may bind: the workspace
+    the relay serves (the relay host helper enforces the same root)."""
+    info = getattr(relay, "_relay_info", None) or {}
+    host_root = str(info.get("host_root") or "").strip()
+    return (host_root,) if host_root else ()

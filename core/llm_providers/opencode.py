@@ -241,6 +241,11 @@ class LLMOpenCodeMixin:
         except ValueError:
             egress = "<unresolved>"
         parts = (config, model, OpenCodePool.image(), OpenCodePool.binary())
+        # The execution relay (docs/RELAY_CLI_EXECUTION_PLAN.md) changes where
+        # the runtime lives: its own runtime directory and container.
+        relay = str(self._cfg("cli_execution_relay", "") or "").strip()
+        if relay:
+            parts = (*parts, "relay:" + relay)
         # Unchanged digest without egress: stored sessions stay addressable.
         return scope_digest((*parts, egress) if egress else parts)
 
@@ -321,7 +326,12 @@ class LLMOpenCodeMixin:
         return env
 
     def _opencode_new_runtime(self, scope, revision, env, ephemeral):
-        return OpenCodeRuntime(scope, revision, env, ephemeral=ephemeral)
+        from core.cli_runtime.pool_relay import relay_runtime_for
+        relay_runtime = relay_runtime_for(
+            self, user_id=scope[0], conversation_id=scope[1],
+            agent_name=scope[2])
+        return OpenCodeRuntime(scope, revision, env, ephemeral=ephemeral,
+                               relay_runtime=relay_runtime)
 
     def _opencode_close_entry(self, key, live):
         sessions, lock = self._opencode_shared_state()

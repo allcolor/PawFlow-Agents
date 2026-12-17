@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import queue
 import shutil
@@ -96,11 +97,16 @@ class OpenCodeRuntime:
     interrupt startup as well as a prompt. Event loss is fatal, never silent.
     """
 
-    def __init__(self, scope, revision, env, *, ephemeral=False):
+    def __init__(self, scope, revision, env, *, ephemeral=False,
+                 relay_runtime=None):
         self.scope = scope
         self.revision = revision
         self.env = dict(env)
         self.ephemeral = ephemeral
+        # Execution relay (docs/RELAY_CLI_EXECUTION_PLAN.md): the container
+        # runs on that relay host and mounts its home and runtime directory
+        # through the "opencode" session view.
+        self.relay_runtime = relay_runtime
         self.directory = OpenCodePool.runtime_dir(scope, revision)
         self.home = OpenCodePool.home_dir(scope[0], scope[3])
         self.name = ""
@@ -140,15 +146,21 @@ class OpenCodeRuntime:
                 raise LLMClientError("OpenCode runtime directories must not be symlinks")
             directory.mkdir(parents=True, exist_ok=True)
         auth_link = self.directory / "data" / "opencode" / "auth.json"
-        auth_target = CONTAINER_HOME + "/.local/share/opencode/auth.json"
-        if auth_link.is_symlink() and str(auth_link.readlink()) != auth_target:
-            raise LLMClientError("OpenCode scoped auth symlink has an unexpected target")
-        if not auth_link.is_symlink():
-            if auth_link.exists():
-                raise LLMClientError("OpenCode scoped auth path must be a symlink")
-            auth_link.symlink_to(auth_target)
+        if self.relay_runtime is not None:
+            self._link_auth_hard(auth_link)
+        else:
+            auth_target = CONTAINER_HOME + "/.local/share/opencode/auth.json"
+            if auth_link.is_symlink() and str(auth_link.readlink()) != auth_target:
+                raise LLMClientError("OpenCode scoped auth symlink has an unexpected target")
+            if not auth_link.is_symlink():
+                if auth_link.exists():
+                    raise LLMClientError("OpenCode scoped auth path must be a symlink")
+                auth_link.symlink_to(auth_target)
         image = OpenCodePool.image()
         self.name = f"pf-{get_server_id()[:12]}-opencode-{uuid.uuid4().hex[:10]}"
+        if self.relay_runtime is not None:
+            self._start_on_relay(image)
+            return
         mount = lambda path: translate_path(to_host_path(str(path.resolve())))
         argv = docker_cmd() + [
             "run", "-d", "--rm", "--init", "--name", self.name,
@@ -172,42 +184,93 @@ class OpenCodeRuntime:
                 (root / "docker/pawflow_sdk/pawflow.py", "/opt/pawflow/pawflow.py"),
             ], root / "pawflow_relay")
             self._check()
-            self._stderr = (self.directory / "logs" / "server.log").open("ab")
-            env = {**os.environ, **self.env,
-                   "PAWFLOW_OPENCODE_BIN": OpenCodePool.binary()}
-            exec_args = docker_cmd() + [
-                "exec", "-i", "--user", OpenCodePool.user_spec(),
-                "-w", CONTAINER_RUNTIME + "/work",
-                "-e", "HOME=" + CONTAINER_HOME,
-                "-e", "XDG_DATA_HOME=" + CONTAINER_RUNTIME + "/data",
-                "-e", "XDG_CONFIG_HOME=" + CONTAINER_RUNTIME + "/config",
-                "-e", "XDG_STATE_HOME=" + CONTAINER_RUNTIME + "/state",
-                "-e", "XDG_CACHE_HOME=" + CONTAINER_RUNTIME + "/cache",
-                "-e", "USER=pawflow"]
-            for name in sorted(set(self.env) | {"PAWFLOW_OPENCODE_BIN"}):
-                exec_args += ["-e", name]
-            exec_args += [self.name, CONTAINER_PYTHON, "-u", CONTAINER_BRIDGE]
-            # Do not hold the state lock across Docker operations.
-            self.process = subprocess.Popen(  # nosec B603
-                exec_args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                stderr=self._stderr, text=True, encoding="utf-8", env=env)
-            self._check()
-            threading.Thread(target=self._read_frames, daemon=True).start()
-            deadline = time.monotonic() + 50
-            while not self._ready.wait(0.1):
-                self._check()
-                if time.monotonic() >= deadline:
-                    raise LLMClientError("OpenCode runtime startup timed out")
-            self._check()
-            try:
-                version = tuple(int(x) for x in self.version.split(".")[:3])
-            except ValueError:
-                version = ()
-            if version < MINIMUM_OPENCODE_VERSION:
-                raise LLMClientError("OpenCode requires version 1.14.19 or newer")
+            self._launch_bridge(docker_cmd())
         except BaseException:
             self.close()
             raise
+
+    def _link_auth_hard(self, auth_link: Path) -> None:
+        """Share the home's auth.json by hard link: the session view of a
+        relay-hosted container serves files, not symlinks."""
+        home_auth = self.home / ".local" / "share" / "opencode" / "auth.json"
+        if auth_link.is_symlink():
+            raise LLMClientError("OpenCode relay auth path must not be a symlink")
+        if auth_link.exists():
+            if not auth_link.samefile(home_auth):
+                raise LLMClientError("OpenCode relay auth path is not the home auth file")
+            return
+        os.link(home_auth, auth_link)
+
+    def _start_on_relay(self, image: str) -> None:
+        from core.cli_runtime.pool_relay import spawn_pool_container
+        from core.docker_utils import docker_cmd
+        runtime = self.relay_runtime
+        runtime.view = "opencode"
+        runtime.scope = f"{self.home.name}:{self.directory.name}"
+        root = Path(__file__).resolve().parents[1]
+        try:
+            spawn_pool_container(
+                runtime, name=self.name, kind="opencode", image=image,
+                run_flags=["--add-host", "host.docker.internal:host-gateway",
+                           "--tmpfs", "/tmp:rw,nosuid,size=512m",  # nosec B108 - container tmpfs.
+                           "--user", "root"],
+                user_slot=CONTAINER_HOME,
+                extra_files=[(root / "tools/opencode_bridge.py", CONTAINER_BRIDGE)])
+            self._check()
+            # Home and runtime directory are one view (their trees do not
+            # overlap): the runtime path points at the same mount.
+            linked = runtime.backend.run(
+                ["exec", "--user", "root", self.name, "ln", "-s",
+                 CONTAINER_HOME, CONTAINER_RUNTIME], timeout=15, text=True)
+            if linked.returncode != 0:
+                raise LLMClientError("OpenCode relay runtime path setup failed")
+            # PawFlow URLs (MCP bridge config, egress proxy) use the tunnel.
+            self.env = {key: runtime.runtime_url(str(value))
+                        for key, value in self.env.items()}
+            self._check()
+            self._launch_bridge(docker_cmd())
+        except BaseException:
+            self.close()
+            raise
+
+    def _launch_bridge(self, docker_prefix) -> None:
+        """Start the stdio bridge (a dial-back stream on a relay host)."""
+        from core.cli_runtime.registry import docker_popen
+        self._stderr = (self.directory / "logs" / "server.log").open("ab")
+        env = {**os.environ, **self.env,
+               "PAWFLOW_OPENCODE_BIN": OpenCodePool.binary()}
+        exec_args = [
+            "exec", "-i", "--user", OpenCodePool.user_spec(),
+            "-w", CONTAINER_RUNTIME + "/work",
+            "-e", "HOME=" + CONTAINER_HOME,
+            "-e", "XDG_DATA_HOME=" + CONTAINER_RUNTIME + "/data",
+            "-e", "XDG_CONFIG_HOME=" + CONTAINER_RUNTIME + "/config",
+            "-e", "XDG_STATE_HOME=" + CONTAINER_RUNTIME + "/state",
+            "-e", "XDG_CACHE_HOME=" + CONTAINER_RUNTIME + "/cache",
+            "-e", "USER=pawflow"]
+        for name in sorted(set(self.env) | {"PAWFLOW_OPENCODE_BIN"}):
+            exec_args += ["-e", name]
+        exec_args += [self.name, CONTAINER_PYTHON, "-u", CONTAINER_BRIDGE]
+        # Do not hold the state lock across Docker operations.
+        self.process = docker_popen(
+            exec_args,
+            lambda args, **kw: subprocess.Popen(docker_prefix + args, **kw),  # nosec B603
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=self._stderr, text=True, encoding="utf-8", env=env)
+        self._check()
+        threading.Thread(target=self._read_frames, daemon=True).start()
+        deadline = time.monotonic() + 50
+        while not self._ready.wait(0.1):
+            self._check()
+            if time.monotonic() >= deadline:
+                raise LLMClientError("OpenCode runtime startup timed out")
+        self._check()
+        try:
+            version = tuple(int(x) for x in self.version.split(".")[:3])
+        except ValueError:
+            version = ()
+        if version < MINIMUM_OPENCODE_VERSION:
+            raise LLMClientError("OpenCode requires version 1.14.19 or newer")
 
     def _fail(self, message):
         with self._lock:
@@ -292,12 +355,15 @@ class OpenCodeRuntime:
         # Killing docker exec alone leaves the server and MCP children alive.
         # The container is the exact scope-owned kill boundary.
         if self.name:
+            from core.cli_runtime.registry import docker_run
             try:
-                subprocess.run(  # nosec B603
-                    docker_cmd() + ["rm", "-f", self.name],
+                docker_run(  # on the relay host for a relay-bound container
+                    ["rm", "-f", self.name],
+                    lambda args, **kw: subprocess.run(docker_cmd() + args, **kw),  # nosec B603
                     capture_output=True, timeout=10)
-            except (OSError, subprocess.SubprocessError):
-                pass
+            except Exception:  # relay gone too: the relay reaps orphans
+                logging.getLogger(__name__).debug(
+                    "OpenCode container removal failed", exc_info=True)
         process = self.process
         if process is not None:
             if process.poll() is None:

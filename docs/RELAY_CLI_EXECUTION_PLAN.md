@@ -11,8 +11,8 @@ also run on a relay. Every Docker command reaches the relay through its
 `cli_runtime` host action, which re-checks the policy itself (section 6).
 The stream providers `claude-code` (`-p`), `codex-app-server` and `gemini`
 start their pool container on the relay and reach their long-lived process
-through a dial-back stream (section 7). Not yet: native ACP agents and
-OpenCode. Orphans of a previous server run are removed from the relay
+through a dial-back stream (section 7), as do `opencode` and the native ACP
+agents (`cursor-acp`, `grok-build-acp`). Orphans of a previous server run are removed from the relay
 when the next container starts there. Decision 2026-12-17 (Quentin): run the CLI provider
 containers on a relay's host instead of the PawFlow server, starting with a
 small slice compatible with the full design in
@@ -128,6 +128,17 @@ the wire):
 |---|---|
 | `sessions` | union of the Claude/Codex/Gemini CLI session slots |
 | `antigravity` | the Antigravity pool tree (`runtime/sessions/antigravity-observer`) |
+| `opencode` | one OpenCode auth home and one runtime directory (scope `<home digest>:<runtime digest>`) |
+| `native-acp` | one native CLI home (scope `<digest>`, or `opencode:<digest>`) |
+
+The token's signed `scope` carries only digests; the server derives the
+exact directories from them (`services/runtime_fs_endpoint.session_view_roots`),
+served as one union view (`RelayServerFs(slots=...)`). The view serves
+files, not symlinks, so a relay-hosted OpenCode runtime shares the home's
+`auth.json` by **hard link** in its own runtime directory (its revision
+includes the execution relay, so server and relay runtimes never share a
+directory). In the container the view is mounted at `/opencode-home` and
+`/opencode-runtime` links to it (the two trees do not overlap).
 
 Antigravity containers mount the `antigravity` view, so their workdir, the
 observer proxy log and its certificates live where the server already
@@ -248,6 +259,24 @@ environment and arguments, `.mcp.json` (Claude Code), `.codex/config.toml`
 (Codex) and `.gemini/settings.json` plus the ACP `session/new` /
 `session/load` MCP specs (Gemini) point at the relay tunnel. The hard kill
 of `claude -p` (`kill -9 -<pgid>` in the container) is routed to the relay.
+
+Native ACP agents (`cursor-acp`, `grok-build-acp`) on a relay:
+
+- `acp_cwd` and `acp_additional_directories` are relay workspace paths
+  (under the relay's `root`, normally `/workspace`), validated as paths,
+  never resolved on the server;
+- the container binds them from the relay's `host_root` at the same paths
+  (`RelayRuntime.host_path`); bind mounts are accepted only under that
+  root, by the server policy (`mount_roots = (host_root,)`) and again by
+  the relay host helper (its own directory);
+- the CLI home comes from the `native-acp` view at `/native-home`; the
+  container keeps `SYS_ADMIN` for that FUSE mount (the CLI runs as the
+  configured user; `--cap-drop ALL` and `no-new-privileges` of the server
+  runtime do not apply on a relay);
+- the agent runs through `docker exec` and a dial-back stream;
+  `core/acp/relay_process_session.RelayAcpProcessSession` wraps the stream's
+  pipes as the asyncio streams of the ACP SDK connection;
+- the image must match the relay's allowed prefix (`pawflow-claude-code:`).
 
 ## 8. Terminal viewer and prompt injection
 

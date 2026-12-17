@@ -5,8 +5,9 @@ action only (docs/RELAY_CLI_EXECUTION_PLAN.md, section 6). The relay checks
 every argv itself, whatever the server already checked:
 
 - the shared policy (pawflow_relay.cli_runtime_policy): allowlisted verbs,
-  PawFlow labels and image on `run`, no bind mount at all, no flag that
-  hands the container the host, `ps` filtered on PawFlow containers;
+  PawFlow labels and image on `run`, bind mounts only from this relay's own
+  workspace root, no flag that hands the container the host, `ps` filtered
+  on PawFlow containers;
 - a command that addresses an existing container runs only when that
   container carries the PawFlow labels of the requesting server;
 - `docker` runs without a shell, with only the variables its argv names.
@@ -36,8 +37,12 @@ _DEFAULT_TIMEOUT = 30.0
 _MAX_TIMEOUT = 600.0
 
 
-def run_cli_runtime(req: dict, *, run=None) -> dict:
-    """Validate and run ``docker <argv>``; {stdout, stderr, returncode}."""
+def run_cli_runtime(req: dict, *, run=None, mount_roots=()) -> dict:
+    """Validate and run ``docker <argv>``; {stdout, stderr, returncode}.
+
+    ``mount_roots`` are the host directories a container may bind: the
+    relay's workspace root, never a path the request names.
+    """
     run = run or subprocess.run
     argv = req.get("argv")
     if not isinstance(argv, list) or not all(isinstance(a, str) for a in argv):
@@ -46,7 +51,8 @@ def run_cli_runtime(req: dict, *, run=None) -> dict:
     if not server_id:
         raise RuntimePolicyError("server_id is required")
     args = validate_docker_args(argv, server_id=server_id,
-                                image_prefixes=IMAGE_PREFIXES, mount_roots=())
+                                image_prefixes=IMAGE_PREFIXES,
+                                mount_roots=tuple(mount_roots))
     timeout = _timeout(req.get("timeout"))
     if args[0] in TARGET_VERBS:
         names = target_names(args)

@@ -50,7 +50,7 @@ def test_requests_are_answered_for_the_token_user(monkeypatch):
     monkeypatch.setattr(
         rt, "verify_runtime_token",
         lambda token, runtime_id="": SimpleNamespace(user_id="alice",
-                                                     view="sessions")
+                                                     view="sessions", scope="")
         if (token, runtime_id) == ("good", "rt-1") else None)
 
     def fake_handle(self, method, args):

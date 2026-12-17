@@ -372,40 +372,55 @@ class AcpProcessSession:
             cwd=self.cwd,
             transport_kwargs=dict(transport_kwargs),
         ) as (connection, process):
+            await self._serve(adapter, generation, stop_event, connection, process)
+
+    async def _serve(
+        self,
+        adapter: AcpClientAdapter,
+        generation: int,
+        stop_event: asyncio.Event,
+        connection: Any,
+        process: Any,
+    ) -> None:
+        """Initialize ``connection`` and run until the process exits or stop.
+
+        ``process`` needs ``returncode``, ``kill()`` and an awaitable
+        ``wait()`` (an asyncio subprocess, or a relay stream adapter).
+        """
+        with self._lock:
+            self._connection = connection
+            self._process = process
+
+        response = await initialize_connection(
+            connection,
+            client_capabilities=adapter.capabilities,
+            client_info=self._client_info,
+        )
+        with self._lock:
+            self._initialize_response = response
+            self._ready.set()
+
+        process_wait = asyncio.create_task(process.wait())
+        stop_wait = asyncio.create_task(stop_event.wait())
+        done, pending = await asyncio.wait(
+            (process_wait, stop_wait),
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+
+        if process_wait in done and not stop_event.is_set():
+            error = AcpProcessExitedError(process.returncode)
             with self._lock:
-                self._connection = connection
-                self._process = process
-
-            response = await initialize_connection(
-                connection,
-                client_capabilities=adapter.capabilities,
-                client_info=self._client_info,
+                self._runtime_error = error
+            self.events.publish_terminal(
+                generation,
+                "",
+                "process_exit",
+                error=error,
             )
-            with self._lock:
-                self._initialize_response = response
-                self._ready.set()
-
-            process_wait = asyncio.create_task(process.wait())
-            stop_wait = asyncio.create_task(stop_event.wait())
-            done, pending = await asyncio.wait(
-                (process_wait, stop_wait),
-                return_when=asyncio.FIRST_COMPLETED,
-            )
-            for task in pending:
-                task.cancel()
-            await asyncio.gather(*pending, return_exceptions=True)
-
-            if process_wait in done and not stop_event.is_set():
-                error = AcpProcessExitedError(process.returncode)
-                with self._lock:
-                    self._runtime_error = error
-                self.events.publish_terminal(
-                    generation,
-                    "",
-                    "process_exit",
-                    error=error,
-                )
-            await adapter.close()
+        await adapter.close()
 
     def _signal_stop(self, force: bool) -> None:
         stop_event = self._stop_event

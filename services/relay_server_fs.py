@@ -103,13 +103,19 @@ class RelayServerFs:
     MAX_WRITE_CHUNK = 1 * 1024 * 1024  # 1 MB
 
     def __init__(self, user_id: str, root_dir: Optional[Path] = None,
-                 root_dirs: Optional[Mapping[str, Path]] = None):
+                 root_dirs: Optional[Mapping[str, Path]] = None,
+                 slots: Optional[Mapping[str, Path]] = None):
+        """``root_dirs`` are bases holding one slot per user (``base/<user>``);
+        ``slots`` names the exact directories to serve instead (a runtime
+        view whose directories the server derived from a signed token)."""
         if not user_id:
             raise ValueError("RelayServerFs requires a non-empty user_id")
         self._user_id = user_id
-        if root_dir is not None and root_dirs is not None:
-            raise ValueError("root_dir and root_dirs are mutually exclusive")
-        if root_dirs is None:
+        if sum(x is not None for x in (root_dir, root_dirs, slots)) > 1:
+            raise ValueError("root_dir, root_dirs and slots are mutually exclusive")
+        if slots is not None:
+            roots = {}
+        elif root_dirs is None:
             if root_dir is not None:
                 roots = {"claude": Path(root_dir)}
             else:
@@ -120,7 +126,7 @@ class RelayServerFs:
                 }
         else:
             roots = {str(name): Path(path) for name, path in root_dirs.items()}
-        if not roots:
+        if not roots and not slots:
             raise ValueError("RelayServerFs requires at least one session root")
 
         # The canonical /cc_sessions mount is a union of the provider-specific
@@ -131,6 +137,10 @@ class RelayServerFs:
             slot = Path(base) / user_id
             slot.mkdir(parents=True, exist_ok=True)
             self._roots[provider] = (slot, slot.resolve())
+        for provider, slot in (slots or {}).items():
+            slot = Path(slot)
+            slot.mkdir(parents=True, exist_ok=True)
+            self._roots[str(provider)] = (slot, slot.resolve())
         # Retained as the default write target for a completely new path and
         # for compatibility with the single-root test/injection surface.
         self._root, self._root_resolved = next(iter(self._roots.values()))

@@ -413,7 +413,8 @@ available on their matching managed provider. See the
 
 `cli_execution_relay` (shown for `claude-code-interactive`, `cc_mcp`,
 `codex-interactive`, `codex_mcp`, `antigravity-interactive`, `agy_mcp`,
-`claude-code`, `codex-app-server`, `gemini` and the hosted MCP providers)
+`claude-code`, `codex-app-server`, `gemini`, `opencode`, `cursor-acp`,
+`grok-build-acp` and the hosted MCP providers)
 names a connected relay whose host runs the service's CLI containers with
 its own Docker (Linux, Windows/WSL or macOS; relay started with
 `--allow-local --allow-exec`, image `pawflow-claude-code` built there).
@@ -421,6 +422,8 @@ The container mounts its session files from PawFlow and reaches PawFlow
 through the relay's reverse tunnel. A missing or disconnected relay fails
 the turn; it never falls back to the server. See
 [RELAY_CLI_EXECUTION_PLAN.md](RELAY_CLI_EXECUTION_PLAN.md).
+For `cursor-acp`/`grok-build-acp` on a relay, `acp_cwd` is a path in the
+relay's workspace (for example `/workspace/project`).
 
 ## Non-user message delivery
 

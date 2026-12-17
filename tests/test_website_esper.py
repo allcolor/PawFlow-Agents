@@ -171,7 +171,7 @@ def test_browser_every_section_and_interaction(browser_site):
     page.locator('.esper-portal[data-photo-target="agents"]').click()
     settled(page)
     assert page.evaluate("PawFlowEsper.state.section") == "agents-interop"
-    assert page.locator(".esper-recipes a").count() == 9
+    assert page.locator(".esper-recipes a").count() == 11
     page.locator("#esper-junction").click()
     settled(page)
     assert page.evaluate("PawFlowEsper.state.camera.scene") == "archive"

@@ -1,0 +1,143 @@
+"""Run Docker commands on the server or on a relay execution host.
+
+Pools call ``backend.run(args)`` instead of
+``subprocess.run(docker_cmd() + args)``. The local backend is exactly that;
+the relay backend validates the argv (``core.cli_runtime.policy``) and runs
+``docker <args>`` on the relay host through its host helper
+(``exec`` with an argv, no shell). A container started through one backend
+is always controlled through the same one: pools keep the backend on the
+container state.
+"""
+
+from __future__ import annotations
+
+import logging
+import subprocess  # nosec B404 - Docker process control is this module's job.
+from typing import Dict, List, Mapping, Optional, Protocol, Sequence
+
+from core.cli_runtime.policy import validate_docker_args
+
+logger = logging.getLogger(__name__)
+
+
+class RelayRuntimeUnavailable(RuntimeError):
+    """The execution relay is missing or disconnected; never fall back."""
+
+
+class DockerBackend(Protocol):
+    location: str
+
+    def run(self, args: Sequence[str], *, timeout: float = 30,
+            input: Optional[str] = None,
+            env: Optional[Mapping[str, str]] = None,
+            text: bool = True) -> subprocess.CompletedProcess: ...
+
+    def write_file(self, path: str, data: bytes) -> None: ...
+
+
+class LocalDockerBackend:
+    """The server's own Docker daemon (current behavior)."""
+
+    location = "server"
+
+    def run(self, args, *, timeout=30, input=None, env=None, text=True):
+        from core.docker_utils import docker_cmd
+        merged = None
+        if env:
+            import os
+            merged = dict(os.environ)
+            merged.update(env)
+        return subprocess.run(  # nosec B603
+            docker_cmd() + list(args), capture_output=True, text=text,
+            timeout=timeout, input=input, env=merged)
+
+    def write_file(self, path: str, data: bytes) -> None:
+        with open(path, "wb") as handle:
+            handle.write(data)
+
+    def __repr__(self) -> str:
+        return "LocalDockerBackend()"
+
+
+_LOCAL = LocalDockerBackend()
+
+
+def local_backend() -> LocalDockerBackend:
+    return _LOCAL
+
+
+class RelayDockerBackend:
+    """Docker on a relay's host, through its host helper.
+
+    ``mount_roots`` are the host paths containers may bind (the session view
+    and the relay's workspace roots); ``image_prefixes`` the images the relay
+    accepts.
+    """
+
+    def __init__(self, relay, *, relay_id: str, server_id: str,
+                 mount_roots: Sequence[str],
+                 image_prefixes: Sequence[str] = ("pawflow-claude-code:",)):
+        self._relay = relay
+        self.relay_id = relay_id
+        self.location = f"relay:{relay_id}"
+        self._server_id = server_id
+        self._mount_roots = tuple(mount_roots)
+        self._image_prefixes = tuple(image_prefixes)
+
+    def _require_connected(self) -> None:
+        connected = getattr(self._relay, "is_connected", None)
+        if connected is None or not connected():
+            raise RelayRuntimeUnavailable(
+                f"execution relay '{self.relay_id}' is not connected")
+
+    def run(self, args, *, timeout=30, input=None, env=None, text=True):
+        argv = validate_docker_args(
+            args, server_id=self._server_id,
+            image_prefixes=self._image_prefixes,
+            mount_roots=self._mount_roots)
+        if input is not None:
+            raise ValueError("stdin is not supported on a relay execution host")
+        self._require_connected()
+        result = self._relay.exec_argv(
+            ".", ["docker", *argv], timeout=timeout,
+            env=dict(env or {}), local=True)
+        if not isinstance(result, dict):
+            raise RelayRuntimeUnavailable(
+                f"execution relay '{self.relay_id}' returned no result")
+        if result.get("ok") is False and "returncode" not in result:
+            raise RelayRuntimeUnavailable(
+                f"execution relay '{self.relay_id}': "
+                f"{result.get('error') or 'docker command failed'}")
+        stdout = str(result.get("stdout") or "")
+        stderr = str(result.get("stderr") or "")
+        code = int(result.get("returncode", 1))
+        if not text:
+            return subprocess.CompletedProcess(
+                ["docker", *argv], code, stdout.encode(), stderr.encode())
+        return subprocess.CompletedProcess(["docker", *argv], code, stdout, stderr)
+
+    def write_file(self, path: str, data: bytes) -> None:
+        """Write a file on the relay host (staging for `docker cp`)."""
+        self._require_connected()
+        from core.cli_runtime.policy import normalize_host_path
+        target = normalize_host_path(path)
+        if not any(target.startswith(normalize_host_path(root) + "/")
+                   for root in self._mount_roots):
+            raise PermissionError(f"staging path outside the relay roots: {path}")
+        self._relay.write_file(path, bytes(data), local=True)
+
+    def __repr__(self) -> str:
+        return f"RelayDockerBackend({self.relay_id!r})"
+
+
+def env_names(args: Sequence[str]) -> List[str]:
+    """Names passed as bare `-e NAME` (value taken from the environment)."""
+    names: List[str] = []
+    for i, arg in enumerate(args):
+        if arg in ("-e", "--env") and i + 1 < len(args) and "=" not in args[i + 1]:
+            names.append(args[i + 1])
+    return names
+
+
+def pick_env(env: Mapping[str, str], names: Sequence[str]) -> Dict[str, str]:
+    return {name: str(env[name]) for name in names if name in env}

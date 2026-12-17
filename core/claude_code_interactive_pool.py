@@ -25,6 +25,17 @@ import logging
 import uuid
 
 from core.docker_utils import docker_cmd
+
+
+def _docker(cmd, **kwargs):
+    """``subprocess.run(cmd)`` for a docker command, on the relay host when
+    the container it names was started there (core/cli_runtime/registry)."""
+    from core.cli_runtime.registry import docker_run
+    prefix = docker_cmd()
+    return docker_run(
+        list(cmd[len(prefix):]),
+        lambda args, **kw: subprocess.run(prefix + args, **kw),  # nosec B603
+        **kwargs)
 from core import cli_prompt_journal
 from core._cci_pool_spawn import (
     InteractiveContainer, _InteractiveContainerSpawnMixin)
@@ -739,7 +750,7 @@ class InteractiveClaudeCodePool(_InteractiveContainerSpawnMixin):
         response.
         """
         try:
-            r = subprocess.run(  # nosec B603
+            r = _docker(  # nosec B603
                 docker_cmd() + ["exec", "--user", self._user_spec(), name,
                                 "tmux", "capture-pane", "-p", "-t", "pawflow"],
                 capture_output=True, text=True, timeout=10)
@@ -1326,7 +1337,7 @@ class InteractiveClaudeCodePool(_InteractiveContainerSpawnMixin):
 
     def _cancel_copy_mode(self, state: InteractiveContainer) -> None:
         try:
-            subprocess.run(  # nosec B603
+            _docker(  # nosec B603
                 docker_cmd() + ["exec", "--user", self._user_spec(), state.name,
                                 "tmux", "send-keys", "-t", "pawflow", "-X", "cancel"],
                 capture_output=True, timeout=5)
@@ -1347,7 +1358,7 @@ class InteractiveClaudeCodePool(_InteractiveContainerSpawnMixin):
             "tmux", "load-buffer", "-",
         ]
         try:
-            r = subprocess.run(cmd, input=text.encode("utf-8"), capture_output=True, timeout=15)  # nosec B603
+            r = _docker(cmd, input=text.encode("utf-8"), capture_output=True, timeout=15)  # nosec B603
         except subprocess.TimeoutExpired:
             state.last_error = "tmux load-buffer timed out after 15s"
             return False
@@ -1358,7 +1369,7 @@ class InteractiveClaudeCodePool(_InteractiveContainerSpawnMixin):
 
     def _paste_buffer(self, state: InteractiveContainer) -> bool:
         try:
-            r = subprocess.run(  # nosec B603
+            r = _docker(  # nosec B603
                 docker_cmd() + ["exec", "--user", self._user_spec(), state.name,
                                 "tmux", "paste-buffer", "-p", "-t", "pawflow"],
                 capture_output=True, timeout=10)
@@ -1667,7 +1678,7 @@ class InteractiveClaudeCodePool(_InteractiveContainerSpawnMixin):
             state.last_error = f"Container {state.name} is not running"
             return False
         try:
-            r = subprocess.run(  # nosec B603
+            r = _docker(  # nosec B603
                 docker_cmd() + ["exec", "--user", self._user_spec(), state.name,
                                 "tmux", "send-keys", "-t", "pawflow", *keys],
                 capture_output=True, timeout=10)
@@ -2004,7 +2015,7 @@ class InteractiveClaudeCodePool(_InteractiveContainerSpawnMixin):
             return True
         started = time.time()
         try:
-            result = subprocess.run(  # nosec B603
+            result = _docker(  # nosec B603
                 docker_cmd() + ["rm", "-f", name],
                 capture_output=True, text=True,
                 timeout=self._KILL_TIMEOUT_SECONDS)

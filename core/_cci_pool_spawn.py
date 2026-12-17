@@ -52,6 +52,17 @@ def docker_cmd():
     return _pool.docker_cmd()
 
 
+def _docker(cmd, **kwargs):
+    """``subprocess.run(cmd)`` for a docker command, on the relay host when
+    the container it names was started there (core/cli_runtime/registry)."""
+    from core.cli_runtime.registry import docker_run
+    prefix = docker_cmd()
+    return docker_run(
+        list(cmd[len(prefix):]),
+        lambda args, **kw: subprocess.run(prefix + args, **kw),  # nosec B603
+        **kwargs)
+
+
 @dataclass
 class InteractiveContainer:
     key: tuple[str, str, str, str]
@@ -376,7 +387,7 @@ class _InteractiveContainerSpawnMixin:
             )
             state.claude_started = True
         except Exception:
-            subprocess.run(docker_cmd() + ["rm", "-f", name], capture_output=True, timeout=15)  # nosec B603
+            _docker(docker_cmd() + ["rm", "-f", name], capture_output=True, timeout=15)  # nosec B603
             raise
         return state
 
@@ -449,18 +460,18 @@ class _InteractiveContainerSpawnMixin:
             image,
             "infinity",
         ]
-        result = subprocess.run(docker_cmd() + ["run"] + run_args,  # nosec B603
+        result = _docker(docker_cmd() + ["run"] + run_args,  # nosec B603
                                 capture_output=True, text=True, timeout=30)
         if result.returncode != 0:
             raise RuntimeError(f"Failed to spawn CC interactive container: {result.stderr[:500]}")
         self._copy_runtime_files(name, runtime_files, pkg_dir)
-        subprocess.run(docker_cmd() + ["exec", "--user", "root", name, "chronyd"],  # nosec B603
+        _docker(docker_cmd() + ["exec", "--user", "root", name, "chronyd"],  # nosec B603
                        capture_output=True, timeout=5)
         return name
 
     @staticmethod
     def _copy_runtime_files(name: str, files: list[tuple[Path, str]], pkg_dir: Path) -> None:
-        mkdir = subprocess.run(  # nosec B603
+        mkdir = _docker(  # nosec B603
             docker_cmd() + ["exec", "--user", "root", name, "mkdir", "-p", "/opt/pawflow"],
             capture_output=True, text=True, timeout=10)
         if mkdir.returncode != 0:
@@ -468,13 +479,13 @@ class _InteractiveContainerSpawnMixin:
         for src, dst in files:
             if not src.exists():
                 continue
-            cp = subprocess.run(  # nosec B603
+            cp = _docker(  # nosec B603
                 docker_cmd() + ["cp", str(src), f"{name}:{dst}"],
                 capture_output=True, text=True, timeout=15)
             if cp.returncode != 0:
                 raise RuntimeError(f"Failed to copy {src.name} into CC interactive container: {cp.stderr[:300]}")
         if pkg_dir.is_dir():
-            cp = subprocess.run(  # nosec B603
+            cp = _docker(  # nosec B603
                 docker_cmd() + ["cp", str(pkg_dir), f"{name}:/opt/pawflow/pawflow_relay"],
                 capture_output=True, text=True, timeout=30)
             if cp.returncode != 0:
@@ -486,7 +497,7 @@ class _InteractiveContainerSpawnMixin:
             f"cp {shlex.quote(ca_path)} /usr/local/share/ca-certificates/pawflow-cci.crt && "
             "update-ca-certificates"
         )
-        r = subprocess.run(docker_cmd() + ["exec", "--user", "root", name, "bash", "-lc", cmd],  # nosec B603
+        r = _docker(docker_cmd() + ["exec", "--user", "root", name, "bash", "-lc", cmd],  # nosec B603
                            capture_output=True, text=True, timeout=30)
         if r.returncode != 0:
             raise RuntimeError(f"Failed to install CC interactive CA: {r.stderr[:300]}")
@@ -526,7 +537,7 @@ class _InteractiveContainerSpawnMixin:
             value = os.environ.get(key)
             if value:
                 env += ["-e", f"{key}={value}"]
-        r = subprocess.run(  # nosec B603
+        r = _docker(  # nosec B603
             docker_cmd() + ["exec", "-d", "--user", "root", *env, name,
                             "bash", "-lc",
                             "exec python3 /opt/pawflow/cc_interactive_proxy.py "
@@ -766,7 +777,7 @@ class _InteractiveContainerSpawnMixin:
             f"{drop_privs} tmux set-window-option -t pawflow window-size manual 2>/dev/null || true; "
             f"{drop_privs} tmux set-window-option -t pawflow aggressive-resize off 2>/dev/null || true)"
         )
-        r = subprocess.run(  # nosec B603
+        r = _docker(  # nosec B603
             docker_cmd() + ["exec", "--user", "root", name,
                             "setsid", "--wait", "unshare", "-m",
                             "--propagation", "unchanged", "--",
@@ -774,7 +785,7 @@ class _InteractiveContainerSpawnMixin:
             capture_output=True, text=True, timeout=15)
         if r.returncode != 0:
             raise RuntimeError(f"Failed to start Claude tmux: {r.stderr[:500]}")
-        probe = subprocess.run(  # nosec B603
+        probe = _docker(  # nosec B603
             docker_cmd() + ["exec", "--user", self._user_spec(), name,
                             "tmux", "has-session", "-t", "pawflow"],
             capture_output=True, text=True, timeout=10)
@@ -807,7 +818,7 @@ class _InteractiveContainerSpawnMixin:
         is death.
         """
         try:
-            result = subprocess.run(  # nosec B603
+            result = _docker(  # nosec B603
                 docker_cmd() + ["inspect", "-f", "{{.State.Running}}", name],
                 capture_output=True, text=True, timeout=5)
         except Exception:
@@ -848,7 +859,7 @@ class _InteractiveContainerSpawnMixin:
         sessions mid-work.
         """
         try:
-            result = subprocess.run(  # nosec B603
+            result = _docker(  # nosec B603
                 docker_cmd() + ["exec", "--user", self._user_spec(), name,
                                 "tmux", "has-session", "-t", "pawflow"],
                 capture_output=True, text=True, timeout=5)

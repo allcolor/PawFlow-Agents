@@ -30,6 +30,17 @@ from core._cci_pool_spawn import (
 from core.cc_interactive_certs import generate_leaf
 from core.claude_code_interactive_pool import InteractiveClaudeCodePool
 from core.docker_utils import docker_cmd, get_host_ip
+
+
+def _docker(cmd, **kwargs):
+    """``subprocess.run(cmd)`` for a docker command, on the relay host when
+    the container it names was started there (core/cli_runtime/registry)."""
+    from core.cli_runtime.registry import docker_run
+    prefix = docker_cmd()
+    return docker_run(
+        list(cmd[len(prefix):]),
+        lambda args, **kw: subprocess.run(prefix + args, **kw),  # nosec B603
+        **kwargs)
 from core.managed_mcp_spec import (
     MANAGED_MCP_LAUNCH_REVISION,
     MANAGED_MCP_OBSERVATION_MODE,
@@ -273,7 +284,7 @@ class _CodexInteractiveSpawnMixin(_InteractiveContainerSpawnMixin):
 
             state.claude_started = True
         except Exception:
-            subprocess.run(
+            _docker(
                 docker_cmd() + ["rm", "-f", name],
                 capture_output=True, timeout=15)  # nosec B603
             raise
@@ -371,7 +382,7 @@ class _CodexInteractiveSpawnMixin(_InteractiveContainerSpawnMixin):
             f"{endpoint_env}TERM=xterm-256color {quoted}'; "
             f"{drop_privs} tmux set-window-option -t pawflow window-size manual 2>/dev/null || true; "
             f"{drop_privs} tmux set-window-option -t pawflow aggressive-resize off 2>/dev/null || true)")
-        result = subprocess.run(  # nosec B603
+        result = _docker(  # nosec B603
             docker_cmd() + ["exec", "--user", "root", name,
                             "setsid", "--wait", "unshare", "-m",
                             "--propagation", "unchanged", "--",
@@ -380,7 +391,7 @@ class _CodexInteractiveSpawnMixin(_InteractiveContainerSpawnMixin):
         if result.returncode != 0:
             raise RuntimeError(
                 f"Failed to start Codex tmux: {result.stderr[:500]}")
-        probe = subprocess.run(  # nosec B603
+        probe = _docker(  # nosec B603
             docker_cmd() + ["exec", "--user", self._user_spec(), name,
                             "tmux", "has-session", "-t", "pawflow"],
             capture_output=True, text=True, timeout=10)
@@ -523,7 +534,7 @@ class CodexInteractivePool(_CodexInteractiveSpawnMixin,
         fmt = ("#{cursor_flag}|#{pane_in_mode}|#{pane_dead}"
                "|#{pane_input_off}|#{cursor_x}|#{cursor_y}")
         try:
-            result = subprocess.run(  # nosec B603
+            result = _docker(  # nosec B603
                 docker_cmd() + [
                     "exec", "--user", self._user_spec(), name,
                     "tmux", "display-message", "-p", "-t", "pawflow", fmt,

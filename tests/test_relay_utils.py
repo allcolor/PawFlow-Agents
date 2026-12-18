@@ -157,10 +157,114 @@ def test_exec_stream_passes_the_request_env_to_docker_exec(tmp_path):
     assert seen["cmd"].index("PF_CANARY=seen") < seen["cmd"].index("relay-box")
 
 
-def test_exec_stream_uses_direct_argv_for_powershell():
-    import inspect
-    from tools.fs_exec import action_exec_stream
+GIT_BASH = r"C:\Program Files\Git\bin\bash.exe"
 
-    src = inspect.getsource(action_exec_stream)
-    assert "_powershell_command(executable, command)" in src
-    assert 'popen_kwargs["shell"] = False' in src
+
+class _OsAs:
+    """The real os module with another os.name, for fs_exec only (pathlib
+    refuses to build paths when the global os.name lies)."""
+
+    def __init__(self, name):
+        import os
+        self._os = os
+        self.name = name
+
+    def __getattr__(self, attr):
+        return getattr(self._os, attr)
+
+
+def test_interpreter_argv_on_windows(monkeypatch):
+    from tools import fs_exec
+
+    monkeypatch.setattr(fs_exec, "os", _OsAs("nt"))
+    argv = fs_exec._interpreter_argv
+    assert argv("bash", GIT_BASH, "echo hi") == [GIT_BASH, "-c", "echo hi"]
+    assert argv("wsl", r"C:\Windows\System32\bash.exe", "ls") == [
+        r"C:\Windows\System32\bash.exe", "-c", "ls"]
+    assert argv("python", r"C:\Python314\python.exe", "print(1)") == [
+        r"C:\Python314\python.exe", "-c", "print(1)"]
+    assert argv("node", r"C:\nodejs\node.exe", "1") == [r"C:\nodejs\node.exe", "-e", "1"]
+    ps = r"C:\Program Files\PowerShell\7\pwsh.exe"
+    assert argv("powershell", ps, "gci") == [
+        ps, "-NoProfile", "-NonInteractive", "-Command", "gci"]
+    assert argv("cmd", r"C:\Windows\System32\cmd.exe", "dir") is None
+    assert argv("", "", "dir") is None
+
+
+def test_interpreter_argv_on_posix(monkeypatch):
+    from tools import fs_exec
+
+    monkeypatch.setattr(fs_exec, "os", _OsAs("posix"))
+    argv = fs_exec._interpreter_argv
+    assert argv("bash", "/usr/bin/bash", "echo hi") is None
+    assert argv("powershell", "/usr/bin/pwsh", "gci") is None
+    assert argv("python3", "/usr/bin/python3", "print(1)") == [
+        "/usr/bin/python3", "-c", "print(1)"]
+    # shell=True would run `node -c` (syntax check only), never the code.
+    assert argv("node", "/usr/bin/node", "1") == ["/usr/bin/node", "-e", "1"]
+
+
+def test_exec_runs_windows_git_bash_as_argv(tmp_path, monkeypatch):
+    from tools import fs_exec
+
+    seen = {}
+
+    class _Done:
+        stdout = "hi\n"
+        stderr = ""
+        returncode = 0
+
+    def _run(_rid, cmd, **kwargs):
+        seen["cmd"] = cmd
+        seen["shell"] = kwargs.get("shell")
+        return _Done()
+
+    monkeypatch.setattr(fs_exec, "_resolve_shell", lambda _name: GIT_BASH)
+    monkeypatch.setattr(fs_exec, "_run_cancellable", _run)
+    monkeypatch.setattr(fs_exec, "os", _OsAs("nt"))
+    result = fs_exec.action_exec(
+        str(tmp_path), str(tmp_path), {"command": "echo hi", "shell": "bash"},
+        allow_exec=True)
+
+    assert seen == {"cmd": [GIT_BASH, "-c", "echo hi"], "shell": False}
+    assert result["stdout"] == "hi\n"
+
+
+def test_exec_stream_runs_windows_git_bash_as_argv(tmp_path, monkeypatch):
+    from tools import fs_exec
+
+    seen = {}
+
+    class _Stop(Exception):
+        pass
+
+    def _popen(cmd, **kwargs):
+        seen["cmd"] = cmd
+        seen["shell"] = kwargs.get("shell")
+        raise _Stop()
+
+    monkeypatch.setattr(fs_exec, "_resolve_shell", lambda _name: GIT_BASH)
+    monkeypatch.setattr(fs_exec.subprocess, "Popen", _popen)
+    monkeypatch.setattr(fs_exec, "os", _OsAs("nt"))
+    try:
+        fs_exec.action_exec_stream(
+            str(tmp_path), str(tmp_path), {"command": "echo hi", "shell": "bash"},
+            allow_exec=True, on_output=lambda _s, _d: None)
+    except _Stop:
+        pass
+
+    assert seen == {"cmd": [GIT_BASH, "-c", "echo hi"], "shell": False}
+
+
+def test_exec_python_shell_runs_code_for_real(tmp_path, monkeypatch):
+    from tools import fs_exec
+
+    monkeypatch.setattr(fs_exec, "_resolve_shell", lambda _name: sys.executable)
+    req = {"command": "print('ran', 6 * 7)", "shell": "python"}
+    plain = fs_exec.action_exec(str(tmp_path), str(tmp_path), dict(req), allow_exec=True)
+    streamed = fs_exec.action_exec_stream(
+        str(tmp_path), str(tmp_path), dict(req),
+        allow_exec=True, on_output=lambda _s, _d: None)
+
+    assert plain["stdout"].strip() == "ran 42"
+    assert streamed["stdout"].strip() == "ran 42"

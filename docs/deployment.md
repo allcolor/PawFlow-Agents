@@ -510,6 +510,10 @@ The `exec` tool supports a `shell` parameter:
 
 `docker-*` shells are only available in `docker` mode. In `sidecar` mode, exec commands run inside the relay sidecar.
 
+On the host, `bash` (Windows), `python`, `node` and `powershell` (Windows) run
+as an explicit argument vector (`bash.exe -c <command>`, `python -c`,
+`node -e`), not through `shell=True`; see `docs/docker.md` §3 for why.
+
 ---
 
 ## 6. PawFlow SDK

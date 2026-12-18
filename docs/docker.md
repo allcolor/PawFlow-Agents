@@ -942,6 +942,15 @@ The `exec` action supports a `shell` parameter:
 
 Docker shells (`docker-*`) create a new container per command. For persistent containers, use the relay `--docker-image` flag instead.
 
+Native (host) execution starts interpreters with an explicit argument vector
+and no intermediate shell: `python -c <command>`, `node -e <command>`,
+PowerShell `-NoProfile -NonInteractive -Command <command>` on Windows, and on
+Windows `bash`/`wsl` as `bash.exe -c <command>`. Only `cmd` (and the default
+shell) go through `subprocess` `shell=True`. On Windows with Python 3.12 or
+later, `shell=True` plus another executable produces the unquoted line
+`<executable> /c "<command>"`, which bash does not understand and which splits
+`C:\Program Files\Git\bin\bash.exe` at the space.
+
 ### Optional RTK rewrite
 
 The `pawflow-relay-dev` image does not install RTK by default. When

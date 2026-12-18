@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Host shells on Windows.** `bash(local=true, shell="bash")` on a Windows
+  relay host failed with `Files\Git\bin\bash.exe: No such file or directory`:
+  with Python 3.12 or later, `shell=True` plus another executable runs the
+  unquoted line `<executable> /c "<command>"`. Git Bash, WSL bash, `python` and
+  `node` now run as an explicit argument vector (`-c`, or `-e` for node).
+  `shell="node"` no longer runs `node -c` (syntax check only) on Linux and
+  macOS hosts.
+
 ## [1.0.0-beta.344] — 2026-12-17
 
 ### Added

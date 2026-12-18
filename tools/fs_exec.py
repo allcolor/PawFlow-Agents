@@ -36,6 +36,32 @@ def _powershell_command(executable: str, command: str):
     return [executable, "-NoProfile", "-NonInteractive", "-Command", command]
 
 
+def _interpreter_argv(shell_name: str, executable: str, command: str):
+    """Return an explicit argv for an interpreter shell, or None for the OS shell.
+
+    subprocess's ``shell=True`` always adds the OS shell flag to ``executable``:
+    on POSIX it runs ``[executable, "-c", command]``, which turns node into
+    ``node -c`` (syntax check only); on Windows (Python >= 3.12, gh-101283) it
+    runs the unquoted string ``executable /c "command"``, which no interpreter
+    but cmd.exe understands and which splits ``C:\\Program Files\\Git\\bin\\bash.exe``
+    at the space. Interpreters therefore get their own flag and ``shell=False``.
+    """
+    if not executable:
+        return None
+    name = (shell_name or "").lower()
+    exe = str(executable).replace("\\", "/").rsplit("/", 1)[-1].lower()
+    exe = exe.removesuffix(".exe")
+    if _is_powershell_shell(shell_name, executable):
+        return _powershell_command(executable, command) if os.name == "nt" else None
+    if name in ("python", "python3", "py") or exe.startswith("python"):
+        return [executable, "-c", command]
+    if name in ("node", "js") or exe == "node":
+        return [executable, "-e", command]
+    if os.name == "nt" and name != "cmd" and exe != "cmd":
+        return [executable, "-c", command]
+    return None
+
+
 def _scratch_command_paths(command: str, root_abs: str) -> str:
     command = re.sub(
         r"fs://scratchdir/(\S*)",
@@ -206,13 +232,11 @@ def action_exec(root_dir: str, path: str, req: Dict[str, Any], *,
             if not executable:
                 raise ValueError(f"Shell '{shell_name}' not found. "
                                  f"Available: {', '.join(detect_available_shells().keys())}")
-        if executable and os.name == "nt" and _is_powershell_shell(shell_name, executable):
-            command, run_cwd = windows_shell_cwd(
-                command, run_cwd, shell_name=shell_name,
-                executable=executable)
+        interpreter_argv = _interpreter_argv(shell_name, executable or "", command)
+        if interpreter_argv is not None:
             result = _run_cancellable(
                 req.get("request_id", ""),
-                _powershell_command(executable, command),
+                interpreter_argv,
                 shell=False,
                 capture_output=True, text=True,
                 encoding="utf-8", errors="replace",
@@ -328,12 +352,13 @@ def action_exec_stream(root_dir: str, path: str, req: Dict[str, Any], *,
             executable = _resolve_shell(shell_name)
             if not executable:
                 raise ValueError(f"Shell '{shell_name}' not found.")
-        command, run_cwd = windows_shell_cwd(
-            command, run_cwd, shell_name=shell_name, executable=executable or "")
-        if executable and os.name == "nt" and _is_powershell_shell(shell_name, executable):
-            cmd = _powershell_command(executable, command)
+        interpreter_argv = _interpreter_argv(shell_name, executable or "", command)
+        if interpreter_argv is not None:
+            cmd = interpreter_argv
             popen_kwargs["shell"] = False
         else:
+            command, run_cwd = windows_shell_cwd(
+                command, run_cwd, shell_name=shell_name, executable=executable or "")
             if not executable and os.name == "nt":
                 command = f"chcp 65001 >nul 2>&1 & {command}"
             cmd = command

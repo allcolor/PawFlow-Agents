@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Saving System Parameters could apply a stale relay limit or drop a
+  value.** The dialog saves every row at once, in parallel. Each request
+  rewrote `global_parameters.json` from its own read, so one could erase
+  another's key, and a load racing a save could re-cache the old file content
+  under the same coarse mtime: setting 4 CPUs and 6g together left the relays
+  at `cpus=2 memory=6g` although `4` was saved. Parameter writes now hold the
+  file's write lock, a save invalidates loads that started before it, and a
+  relay limit is saved and applied with `docker update` one request at a time,
+  so the last update carries every new value.
+
 ## [1.0.0-beta.347] — 2026-12-18
 
 ### Fixed

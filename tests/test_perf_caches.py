@@ -91,3 +91,36 @@ def test_config_store_cached_dict_is_a_copy(tmp_path):
     first["mutated"] = ConfigValue(value="x")
     second = ConfigStore.load_params(p)
     assert "mutated" not in second
+
+
+def test_config_store_load_racing_a_save_does_not_cache_stale_content(tmp_path):
+    # A load that stat-ed the file before a concurrent save must not cache its
+    # (old) content, even when the save leaves the same coarse mtime behind.
+    p = tmp_path / 'params.json'
+    ConfigStore.save_params(p, {'k': ConfigValue(value='v1')})
+    cached, stamp = ConfigStore._cache_get(p, 'params')
+    assert cached is None
+    ConfigStore.save_params(p, {'k': ConfigValue(value='v2')})
+    os.utime(p, ns=(stamp[0], stamp[0]))
+    ConfigStore._cache_put(p, 'params', stamp, {'k': ConfigValue(value='v1')})
+    assert str(ConfigStore.load_params(p)['k']) == 'v2'
+
+
+def test_config_store_set_param_keeps_concurrent_writers_keys(tmp_path):
+    import threading
+
+    p = tmp_path / 'params.json'
+    keys = [f'k{i}' for i in range(12)]
+    start = threading.Barrier(len(keys))
+
+    def write(key):
+        start.wait()
+        ConfigStore.set_param(p, key, key + '-v')
+
+    threads = [threading.Thread(target=write, args=(k,)) for k in keys]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    saved = json.loads(p.read_text(encoding='utf-8'))
+    assert saved == {k: k + '-v' for k in keys}

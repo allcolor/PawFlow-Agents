@@ -171,3 +171,39 @@ def test_env_override_refuses_a_different_value(no_env, monkeypatch):
     payload, status = _call("system_param_set",
                             {"key": "server_relay_cpus", "value": "8"})
     assert status == "200" and docker.calls == []
+
+
+def test_limits_saved_together_end_with_both_new_values_applied(no_env, monkeypatch):
+    # The dialog saves every row in parallel: the last docker update must
+    # carry both new values, and both must be saved.
+    import threading
+
+    monkeypatch.setattr(limits.os, 'cpu_count', lambda: 8)
+    docker = _Docker(['pawflow-relay-srv-MyWorkspace'])
+    monkeypatch.setattr(limits.subprocess, 'run', docker)
+    rows = {'server_relay_cpus': '4', 'server_relay_memory': '6g',
+            'server_relay_minimal_cpus': '1', 'server_relay_minimal_memory': '512m'}
+    start = threading.Barrier(len(rows))
+    statuses = []
+
+    def save(key, value):
+        start.wait()
+        statuses.append(_call('system_param_set', {'key': key, 'value': value})[1])
+
+    threads = [threading.Thread(target=save, args=item) for item in rows.items()]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert statuses == ['200'] * len(rows)
+    saved = json.loads(limits_file().read_text(encoding='utf-8'))
+    assert {k: saved[k] for k in rows} == rows
+    last = docker.updates()[-1]
+    assert last[last.index('update'):last.index('--memory-swap')] == [
+        'update', '--cpus', '4', '--memory', '6g']
+
+
+def limits_file():
+    from core import paths
+    return paths.GLOBAL_PARAMS_FILE

@@ -610,6 +610,11 @@ container updated or not. A container that refuses the update keeps its old
 limits until its next start, which always reads the saved value: a relay
 restart, the admin **Restart server relays** action, or a PawFlow restart.
 
+The dialog saves all its rows at once. Each parameter write holds the params
+file's write lock (`ConfigStore.set_param`), so no row is lost, and saving a
+relay limit then applying both limits of its kind runs one request at a time:
+the last `docker update` always carries every newly saved value.
+
 A `PAWFLOW_SERVER_RELAY_CPUS`-style environment variable on the server wins over
 the file. Its row is shown read-only with the variable named, and a different
 value is refused instead of being saved for nothing.

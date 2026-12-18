@@ -7,6 +7,12 @@ from typing import Any, Dict, List
 
 from core import FlowFile
 
+# The System Parameters dialog saves every row at once, in parallel. Saving a
+# relay limit and applying both limits of its kind with docker update must
+# run one at a time: otherwise a request can apply the other limit's old value
+# after the request that changed it.
+_RELAY_LIMIT_LOCK = threading.Lock()
+
 
 SYSTEM_PARAM_MANIFEST: List[Dict[str, Any]] = [
     {
@@ -192,13 +198,9 @@ def _managed_server_physicals(relays):
 
 def _set_global_param(key: str, value: Any):
     from core.config_store import ConfigStore
-    from core.config_value import ConfigValue
     from core.paths import GLOBAL_PARAMS_FILE
 
-    GLOBAL_PARAMS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    data = ConfigStore.load_params(GLOBAL_PARAMS_FILE)
-    data[key] = ConfigValue(value=value)
-    ConfigStore.save_params(GLOBAL_PARAMS_FILE, data)
+    ConfigStore.set_param(GLOBAL_PARAMS_FILE, key, value)
 
 
 def _set_relay_limit(flowfile, key: str, raw_value: Any):
@@ -222,14 +224,16 @@ def _set_relay_limit(flowfile, key: str, raw_value: Any):
         value = limits.normalize_limit(key, raw_value)
     except ValueError as exc:
         return _json(flowfile, {"error": str(exc)}, "400")
-    previous = limits.effective_limit(key)
-    _set_global_param(key, value)
     result: Dict[str, Any] = {"ok": True}
-    if value != previous:
-        try:
-            result["applied"] = limits.apply_running_limits(limits.RELAY_LIMIT_KEYS[key][0])
-        except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
-            result["apply_error"] = str(exc)
+    with _RELAY_LIMIT_LOCK:
+        previous = limits.effective_limit(key)
+        _set_global_param(key, value)
+        if value != previous:
+            try:
+                result["applied"] = limits.apply_running_limits(
+                    limits.RELAY_LIMIT_KEYS[key][0])
+            except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
+                result["apply_error"] = str(exc)
     return _json(flowfile, result)
 
 

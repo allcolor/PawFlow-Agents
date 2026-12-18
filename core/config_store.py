@@ -10,6 +10,7 @@ import json
 import logging
 import re
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, Set
 
@@ -46,29 +47,38 @@ class ConfigStore:
     # AND re-decrypted the files from disk. A stat per load revalidates; a
     # save invalidates explicitly. Bounded: config files are few (global +
     # per-user + per-conv), but clear defensively past 256 entries.
+    # mtime alone cannot tell two writes in the same coarse filesystem tick
+    # apart, so a load that read the file before a concurrent save could
+    # re-cache stale content under the new mtime. Each save bumps the path's
+    # generation, and a load only caches when no save happened since its stat.
     _cache: Dict[tuple, tuple] = {}
+    _cache_gen: Dict[str, int] = {}
     _cache_lock = threading.Lock()
 
     @staticmethod
     def _cache_get(path: Path, kind: str):
-        try:
-            mtime_ns = path.stat().st_mtime_ns
-        except OSError:
-            return None, None
         key = (str(path), kind)
         with ConfigStore._cache_lock:
+            gen = ConfigStore._cache_gen.get(str(path), 0)
+            try:
+                mtime_ns = path.stat().st_mtime_ns
+            except OSError:
+                return None, None
             entry = ConfigStore._cache.get(key)
             if entry is not None and entry[0] == mtime_ns:
                 # Shallow copy: callers mutate the mapping (e.g.
                 # atomic_increment_param) before saving it back.
                 return dict(entry[1]), mtime_ns
-        return None, mtime_ns
+        return None, (mtime_ns, gen)
 
     @staticmethod
-    def _cache_put(path: Path, kind: str, mtime_ns, values) -> None:
-        if mtime_ns is None:
+    def _cache_put(path: Path, kind: str, stamp, values) -> None:
+        if stamp is None:
             return
+        mtime_ns, gen = stamp
         with ConfigStore._cache_lock:
+            if ConfigStore._cache_gen.get(str(path), 0) != gen:
+                return  # saved since this load's stat: content may be stale
             if len(ConfigStore._cache) > 256:
                 ConfigStore._cache.clear()
             ConfigStore._cache[(str(path), kind)] = (mtime_ns, dict(values))
@@ -76,6 +86,7 @@ class ConfigStore:
     @staticmethod
     def _cache_invalidate(path: Path) -> None:
         with ConfigStore._cache_lock:
+            ConfigStore._cache_gen[str(path)] = ConfigStore._cache_gen.get(str(path), 0) + 1
             ConfigStore._cache.pop((str(path), "params"), None)
             ConfigStore._cache.pop((str(path), "secrets"), None)
 
@@ -84,7 +95,7 @@ class ConfigStore:
         """Load JSON, resolve $ref sidecars into ConfigValue objects."""
         if not path.exists():
             return {}
-        cached, mtime_ns = ConfigStore._cache_get(path, "params")
+        cached, stamp = ConfigStore._cache_get(path, "params")
         if cached is not None:
             return cached
         try:
@@ -105,7 +116,7 @@ class ConfigStore:
                     result[key] = ConfigValue(value="")
             else:
                 result[key] = ConfigValue(value=str(value))
-        ConfigStore._cache_put(path, "params", mtime_ns, result)
+        ConfigStore._cache_put(path, "params", stamp, result)
         return result
 
     @staticmethod
@@ -135,41 +146,59 @@ class ConfigStore:
         ConfigStore._cleanup_sidecars(path, valid_sidecars)
 
     @staticmethod
-    def atomic_increment_param(path: Path, key: str, delta: float,
-                               default: float = 0.0) -> float:
-        """Atomically read-add-write a numeric param; return the new value.
-
-        The whole read-modify-write runs under an exclusive advisory lock on a
-        sidecar ``.lock`` file, so concurrent writers (e.g. an executeScript
-        task with ``max_instances`` > 1 incrementing a shared budget counter)
-        cannot lose updates. The lock is process- and thread-safe on POSIX;
-        without ``fcntl`` it degrades to a plain read-modify-write.
-        """
+    @contextmanager
+    def _write_lock(path: Path):
+        """Exclusive advisory lock on a sidecar ``.lock`` file for a
+        read-modify-write of ``path``. Process- and thread-safe on POSIX
+        (each open() is its own lock holder); without ``fcntl`` it degrades
+        to no lock."""
         path.parent.mkdir(parents=True, exist_ok=True)
         lock_path = path.with_name(path.name + ".lock")
         with open(lock_path, "w") as lock_f:
             if fcntl is not None:
                 fcntl.flock(lock_f, fcntl.LOCK_EX)
             try:
-                data = ConfigStore.load_params(path)
-                try:
-                    current = float(str(data[key])) if key in data else float(default)
-                except (TypeError, ValueError):
-                    current = float(default)
-                new_value = current + float(delta)
-                data[key] = ConfigValue(value=str(new_value))
-                ConfigStore.save_params(path, data)
-                return new_value
+                yield
             finally:
                 if fcntl is not None:
                     fcntl.flock(lock_f, fcntl.LOCK_UN)
+
+    @staticmethod
+    def set_param(path: Path, key: str, value: Any) -> None:
+        """Set one param without losing a concurrent writer's keys: the
+        load-modify-save runs under the file's write lock."""
+        with ConfigStore._write_lock(path):
+            data = ConfigStore.load_params(path)
+            data[key] = ConfigValue(value=value)
+            ConfigStore.save_params(path, data)
+
+    @staticmethod
+    def atomic_increment_param(path: Path, key: str, delta: float,
+                               default: float = 0.0) -> float:
+        """Atomically read-add-write a numeric param; return the new value.
+
+        The whole read-modify-write runs under the file's write lock, so
+        concurrent writers (e.g. an executeScript task with
+        ``max_instances`` > 1 incrementing a shared budget counter) cannot
+        lose updates.
+        """
+        with ConfigStore._write_lock(path):
+            data = ConfigStore.load_params(path)
+            try:
+                current = float(str(data[key])) if key in data else float(default)
+            except (TypeError, ValueError):
+                current = float(default)
+            new_value = current + float(delta)
+            data[key] = ConfigValue(value=str(new_value))
+            ConfigStore.save_params(path, data)
+            return new_value
 
     @staticmethod
     def load_secrets(path: Path) -> Dict[str, ConfigValue]:
         """Load JSON, decrypt, resolve $ref sidecars."""
         if not path.exists():
             return {}
-        cached, mtime_ns = ConfigStore._cache_get(path, "secrets")
+        cached, stamp = ConfigStore._cache_get(path, "secrets")
         if cached is not None:
             return cached
         try:
@@ -224,7 +253,7 @@ class ConfigStore:
                         key, e)
                     decrypted = ""
                 result[key] = ConfigValue(value=decrypted)
-        ConfigStore._cache_put(path, "secrets", mtime_ns, result)
+        ConfigStore._cache_put(path, "secrets", stamp, result)
         return result
 
     @staticmethod

@@ -72,6 +72,7 @@ def test_relay_message_loop_emits_http_response_frames(monkeypatch):
                   threading.Lock())
     monkeypatch.setattr(_relay_msg_loop, "LEDGER", ledger)
     session = ConnSession.__new__(ConnSession)
+    session.relay_id = "ws-test"
     session.send_lock = threading.Lock()
     session.inflight_lock = threading.Lock()
     session.inflight_cmds = {"req-http": {"action": "http_proxy"}}

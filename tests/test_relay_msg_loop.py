@@ -488,22 +488,42 @@ def test_remote_mount_manifest_reconciles(monkeypatch):
 def test_command_log_line_names_the_logical_relay_local_and_paths():
     line = ml._command_log_line("WinE", {
         "action": "copy_file", "path": "/w/a.txt", "dest_path": "/w/b.txt",
-        "local": True})
-    assert line == ("[FSRelay] [WinE] Command: copy_file local=true "
+        "local": True, "request_id": "0123456789ab"})
+    assert line == ("[FSRelay] [WinE] Command: copy_file rid=01234567 local=true "
                     "path=/w/a.txt dest_path=/w/b.txt\n")
     # A command line or file content is never logged.
     line = ml._command_log_line("WinE", {
         "action": "exec", "path": "/w", "command": "echo SECRET",
         "content": "SECRET"})
-    assert line == "[FSRelay] [WinE] Command: exec local=false path=/w\n"
+    assert line == "[FSRelay] [WinE] Command: exec rid=- local=false path=/w\n"
+
+
+def test_command_done_line_reports_outcome_duration_and_size():
+    frames = [(b"x" * 2048, 0x02), (b"{}", 0x01)]
+    assert ml._command_done_line(
+        "WinE", "read_file", "0123456789ab", {"ok": True}, 0.0123, frames
+    ) == "[FSRelay] [WinE] Done: read_file rid=01234567 ok=true 12ms 2.0KB\n"
+    line = ml._command_done_line(
+        "WinE", "write_file", "r1",
+        {"ok": False, "error": "Permission\n denied"}, 1.5, [(b"{}", 0x01)])
+    assert line == ("[FSRelay] [WinE] Done: write_file rid=r1 ok=false "
+                    "1500ms 2B error=Permission denied\n")
 
 
 def test_session_logs_each_command_with_its_relay(capsys):
     s = ConnSession(_ctx([_cmd("read_file", "q1", path="/w/x.py"), CLOSE]))
     s.run()
-    assert _wait_until(lambda: s.inflight_cmds == {})
-    assert ("[FSRelay] [ws-test] Command: read_file local=false path=/w/x.py"
-            in capsys.readouterr().err)
+    seen = []
+
+    def _done_logged():
+        seen.append(capsys.readouterr().err)
+        return "Done: read_file" in "".join(seen)
+
+    assert _wait_until(_done_logged)
+    err = "".join(seen)
+    assert ("[FSRelay] [ws-test] Command: read_file rid=q1 local=false "
+            "path=/w/x.py") in err
+    assert "[FSRelay] [ws-test] Done: read_file rid=q1 ok=true " in err
 
 
 def test_session_requires_a_relay_id():

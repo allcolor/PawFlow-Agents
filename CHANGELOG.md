@@ -21,11 +21,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- **Relay command log lines say where a command runs.** `[FSRelay] Command:`
-  now names the logical relay and shows `local=true|false`, the path and, for a
-  copy or a move, the destination: `[FSRelay] [WinE] Command: write_file
-  local=false path=/workspace/a.py`. Command lines and file contents are never
-  logged.
+- **Relay command log lines say where a command runs and how it went.**
+  `[FSRelay] Command:` now names the logical relay and shows a request id,
+  `local=true|false`, the path and, for a copy or a move, the destination:
+  `[FSRelay] [WinE] Command: write_file rid=1a2b3c4d local=false
+  path=/workspace/a.py`. A `Done:` line with the same id closes it with the
+  outcome, the time since it was received and the size of the result (and the
+  error on a failure). Command lines and file contents are never logged.
+- **Relay Desktop log window shows the time of each entry.**
 
 ## [1.0.0-beta.346] — 2026-12-18
 

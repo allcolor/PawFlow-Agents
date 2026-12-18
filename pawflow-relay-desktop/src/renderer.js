@@ -21,7 +21,9 @@ function toast(message, isError = false) {
 
 function appendLog(name, text) {
   const logs = $('#logs');
-  logs.textContent += `[${name}] ${text}`;
+  // Local time of display; relay-desktop.log keeps the full ISO timestamp.
+  const time = new Date().toTimeString().slice(0, 8);
+  logs.textContent += `${time} [${name}] ${text}`;
   logs.scrollTop = logs.scrollHeight;
 }
 

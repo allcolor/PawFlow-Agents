@@ -92,11 +92,34 @@ def _command_log_line(relay_id: str, msg: dict) -> str:
     command line, file content or environment, which can carry secrets.
     """
     parts = [f"[FSRelay] [{relay_id}] Command: {msg.get('action', '?')}",
+             f"rid={str(msg.get('request_id') or '-')[:8]}",
              f"local={str(bool(msg.get('local'))).lower()}"]
     if msg.get("path"):
         parts.append(f"path={msg['path']}")
     if msg.get("dest_path"):
         parts.append(f"dest_path={msg['dest_path']}")
+    return " ".join(parts) + "\n"
+
+
+def _command_done_line(relay_id: str, action: str, request_id: str,
+                       data, elapsed_s: float, frames) -> str:
+    """The closing line of a command: outcome, time since it was received,
+    and size of the result sent back. Same ``rid`` as its Command: line."""
+    ok = not (isinstance(data, dict) and data.get("ok") is False)
+    size = sum(len(payload) for payload, _opcode in frames)
+    if size >= 1024 * 1024:
+        size_text = f"{size / (1024 * 1024):.1f}MB"
+    elif size >= 1024:
+        size_text = f"{size / 1024:.1f}KB"
+    else:
+        size_text = f"{size}B"
+    parts = [f"[FSRelay] [{relay_id}] Done: {action}",
+             f"rid={(request_id or '-')[:8]}",
+             f"ok={str(ok).lower()}",
+             f"{elapsed_s * 1000:.0f}ms", size_text]
+    if not ok and data.get("error"):
+        error = " ".join(str(data["error"]).split())
+        parts.append(f"error={error[:200]}")
     return " ".join(parts) + "\n"
 
 
@@ -705,6 +728,9 @@ class ConnSession:
 
     def _run_command(self, _msg, _rid, _sock, _send_fn):
         _action = _msg.get("action", "?")
+        with self.inflight_lock:
+            _received = (self.inflight_cmds.get(_rid) or {}).get("ts")
+        _started = _received or time.time()
         # Streaming callbacks use distinct wire message types.  The HTTP
         # callback is required by _relay_actions.http_proxy: without it the
         # action deliberately rejects the buffering inline contract.
@@ -737,21 +763,26 @@ class ConnSession:
                 LEDGER.send(_frame)
         try:
             _result = self.execute_command(_msg, on_output=_on_output)
+            _data = _result.get("data", _result)
             # Bytes in the result (file contents, screenshots) travel as
             # binary attachments, not base64 (binary_channel.pack_message).
             _resp = pack_message({
                 "type": "result",
                 "request_id": _rid,
-                "data": _result.get("data", _result),
+                "data": _data,
             })
         except Exception as _e:
+            _data = {"ok": False, "error": str(_e)}
             _resp = pack_message({
                 "type": "result",
                 "request_id": _rid,
-                "data": {"ok": False, "error": str(_e)},
+                "data": _data,
             })
         try:
             self._finish_and_send(_resp, _action, _rid)
         finally:
             with self.inflight_lock:
                 self.inflight_cmds.pop(_rid, None)
+            sys.stderr.write(_command_done_line(
+                self.relay_id, _action, _rid, _data,
+                time.time() - _started, _resp))

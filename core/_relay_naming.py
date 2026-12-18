@@ -59,16 +59,22 @@ _KIND_MINIMAL = "minimal"
 
 
 def _cfg(key: str) -> str:
-    """Read a server relay setting from global_parameters.json (live, no cache)."""
+    """Read a server relay setting from global_parameters.json (live, no cache).
+
+    The file yields ConfigValue objects; the result goes into ``docker run``
+    argv, which only takes strings, so it is converted here.
+    """
     env_key = "PAWFLOW_" + key.upper()
     env_value = os.environ.get(env_key)
     if env_value:
         return env_value
     try:
         from core.expression import _load_global_parameters
-        return _load_global_parameters().get(key, _DEFAULTS[key])
+        value = _load_global_parameters().get(key)
     except Exception:
         return _DEFAULTS[key]
+    text = str(value).strip() if value is not None else ""
+    return text or _DEFAULTS[key]
 
 
 def _host_run_uid_gid() -> tuple[int, int] | None:

@@ -434,10 +434,12 @@ function openSystemParamsDialog() {
     var values = data.values || {};
     var rows = (data.manifest || []).map(function(item) {
       var val = values[item.key] || '';
+      var locked = item.locked ? ' disabled title="' + adminEsc(item.locked) + '"' : '';
       var input = item.type === 'boolean'
-        ? '<select data-key="' + adminEsc(item.key) + '"><option value="false"' + (val !== 'true' ? ' selected' : '') + '>false</option><option value="true"' + (val === 'true' ? ' selected' : '') + '>true</option></select>'
-        : '<input data-key="' + adminEsc(item.key) + '" value="' + adminEsc(val) + '">';
-      return '<tr><td>' + adminEsc(item.section) + '</td><td><strong>' + adminEsc(item.key) + '</strong><div style="color:var(--pf-muted);font-size:11px;">' + adminEsc(item.description) + '</div></td><td>' + input + '</td><td>' + adminEsc(item.apply) + '</td></tr>';
+        ? '<select data-key="' + adminEsc(item.key) + '"' + locked + '><option value="false"' + (val !== 'true' ? ' selected' : '') + '>false</option><option value="true"' + (val === 'true' ? ' selected' : '') + '>true</option></select>'
+        : '<input data-key="' + adminEsc(item.key) + '" value="' + adminEsc(val) + '"' + locked + '>';
+      var note = item.locked ? '<div style="color:var(--pf-warn,#c90);font-size:11px;">' + adminEsc(item.locked) + '</div>' : '';
+      return '<tr><td>' + adminEsc(item.section) + '</td><td><strong>' + adminEsc(item.key) + '</strong><div style="color:var(--pf-muted);font-size:11px;">' + adminEsc(item.description) + '</div>' + note + '</td><td>' + input + '</td><td>' + adminEsc(item.apply) + '</td></tr>';
     }).join('');
     var body = '<table style="width:100%;border-collapse:collapse;font-size:12px;"><thead><tr><th>Section</th><th>Parameter</th><th>Value</th><th>Apply</th></tr></thead><tbody>' + rows + '</tbody></table>';
     _adminOverlay('System Parameters', body, '<button class="exec-approve" onclick="adminSaveSystemParams()">Save</button>');
@@ -897,15 +899,35 @@ function adminBuildProgress(data) {
 }
 
 function adminSaveSystemParams() {
-  var inputs = Array.from(document.querySelectorAll('.exec-overlay [data-key]'));
+  var inputs = Array.from(document.querySelectorAll('.exec-overlay [data-key]:not([disabled])'));
   var remaining = inputs.length;
   if (!remaining) return;
+  var failed = false;
   inputs.forEach(function(input) {
-    action$('system_param_set', { key: input.getAttribute('data-key'), value: input.value })
+    var key = input.getAttribute('data-key');
+    action$('system_param_set', { key: key, value: input.value })
       .subscribe(function(d) {
-        if (d.error) addMsg('error', d.error);
+        if (d.error) { failed = true; addMsg('error', d.error); }
+        _admReportRelayLimitApply(key, d);
         remaining -= 1;
-        if (remaining === 0) { document.querySelector('.exec-overlay').remove(); addMsg('system', 'System parameters saved.'); }
+        if (remaining === 0 && !failed) { document.querySelector('.exec-overlay').remove(); addMsg('system', 'System parameters saved.'); }
       });
+  });
+}
+
+// A changed relay CPU/memory limit is applied to the running relay containers;
+// say which ones took it, and why any did not (it still applies at their next start).
+function _admReportRelayLimitApply(key, d) {
+  if (d.apply_error) {
+    addMsg('error', key + ' saved, but running relays were not updated: ' + d.apply_error + ' (applies at their next start)');
+    return;
+  }
+  if (!d.applied) return;
+  var updated = Object.keys(d.applied.updated || {});
+  var failed = d.applied.failed || {};
+  if (updated.length) addMsg('system', key + ' applied to ' + updated.join(', '));
+  else if (!Object.keys(failed).length) addMsg('system', key + ' saved; no running relay to update');
+  Object.keys(failed).forEach(function(name) {
+    addMsg('error', key + ' not applied to ' + name + ': ' + failed[name] + ' (applies at its next start)');
   });
 }

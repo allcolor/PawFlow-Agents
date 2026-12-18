@@ -589,6 +589,34 @@ so the rebuild refuses cleanly ("Build context not found"); and the relay images
 are large, so a rebuild without pruning can fill the host disk — PawFlow does not
 check free space before starting.
 
+### Relay CPU and memory limits
+
+**Server settings (gear) → System Parameters → Server relays** sets the limits
+of server-managed relay containers:
+
+| Parameter | Default | Applies to |
+|---|---|---|
+| `server_relay_cpus` | `2` | workspace relays (`pawflow-relay-srv-*`) |
+| `server_relay_memory` | `2g` | workspace relays |
+| `server_relay_minimal_cpus` | `1` | minimal execution relays (`pawflow-relay-min-*`) |
+| `server_relay_minimal_memory` | `512m` | minimal execution relays |
+
+Values are validated: memory is a number with `k`, `m` or `g` (at least `64m`),
+CPUs a number between `0.01` and the host CPU count. A changed value is saved
+to `global_parameters.json` and applied at once to every running relay container
+of that kind with `docker update --cpus --memory --memory-swap` (swap is twice
+the memory, as for `docker run --memory` alone); the dialog reports each
+container updated or not. A container that refuses the update keeps its old
+limits until its next start, which always reads the saved value: a relay
+restart, the admin **Restart server relays** action, or a PawFlow restart.
+
+A `PAWFLOW_SERVER_RELAY_CPUS`-style environment variable on the server wins over
+the file. Its row is shown read-only with the variable named, and a different
+value is refused instead of being saved for nothing.
+
+Implemented in `core/server_relay_limits.py`; the `system_params_get` and
+`system_param_set` actions in `tasks/ai/actions/admin_settings.py`.
+
 ### Update the server itself from the admin gear menu
 
 **Server settings (gear) → Updates → PawFlow server** re-runs this server's own

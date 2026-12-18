@@ -1,6 +1,7 @@
 """AgentLoopTask actions - admin settings."""
 
 import json
+import subprocess  # nosec B404 - only for the SubprocessError type
 import threading
 from typing import Any, Dict, List
 
@@ -28,6 +29,46 @@ SYSTEM_PARAM_MANIFEST: List[Dict[str, Any]] = [
         "label": "Use RTK relay rewriting",
         "description": "Enables RTK command/path rewriting for compatible relay tools.",
         "apply": "immediate",
+    },
+    {
+        "key": "server_relay_cpus",
+        "type": "text",
+        "storage": "param",
+        "scope": "global",
+        "section": "Server relays",
+        "label": "Workspace relay CPUs",
+        "description": "CPU limit of server-managed workspace relays (e.g. 4).",
+        "apply": "live: running relays updated",
+    },
+    {
+        "key": "server_relay_memory",
+        "type": "text",
+        "storage": "param",
+        "scope": "global",
+        "section": "Server relays",
+        "label": "Workspace relay memory",
+        "description": "Memory limit of server-managed workspace relays (e.g. 6g); swap is twice that.",
+        "apply": "live: running relays updated",
+    },
+    {
+        "key": "server_relay_minimal_cpus",
+        "type": "text",
+        "storage": "param",
+        "scope": "global",
+        "section": "Server relays",
+        "label": "Minimal relay CPUs",
+        "description": "CPU limit of protected minimal execution relays (e.g. 1).",
+        "apply": "live: running relays updated",
+    },
+    {
+        "key": "server_relay_minimal_memory",
+        "type": "text",
+        "storage": "param",
+        "scope": "global",
+        "section": "Server relays",
+        "label": "Minimal relay memory",
+        "description": "Memory limit of protected minimal execution relays (e.g. 512m).",
+        "apply": "live: running relays updated",
     },
 ]
 
@@ -158,6 +199,36 @@ def _set_global_param(key: str, value: Any):
     data = ConfigStore.load_params(GLOBAL_PARAMS_FILE)
     data[key] = ConfigValue(value=value)
     ConfigStore.save_params(GLOBAL_PARAMS_FILE, data)
+
+
+def _set_relay_limit(flowfile, key: str, raw_value: Any):
+    """Save a relay CPU/memory limit and apply it to the running relays.
+
+    Only a changed value touches the containers: the dialog saves every row
+    on each Save, and an unchanged row must not call docker update.
+    """
+    from core import server_relay_limits as limits
+
+    try:
+        value = limits.normalize_limit(key, raw_value)
+    except ValueError as exc:
+        return _json(flowfile, {"error": str(exc)}, "400")
+    forced = limits.env_override(key)
+    if forced:
+        if value != forced.strip().lower():
+            return _json(flowfile, {
+                "error": f"{key} is set to {forced} by PAWFLOW_{key.upper()} "
+                         "in the server environment; change it there"}, "400")
+        return _json(flowfile, {"ok": True})
+    previous = limits.effective_limit(key)
+    _set_global_param(key, value)
+    result: Dict[str, Any] = {"ok": True}
+    if value != previous:
+        try:
+            result["applied"] = limits.apply_running_limits(limits.RELAY_LIMIT_KEYS[key][0])
+        except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
+            result["apply_error"] = str(exc)
+    return _json(flowfile, result)
 
 
 def _publish_conv_event(conversation_id: str, event: str, payload: Dict[str, Any]):
@@ -526,10 +597,21 @@ def _handle_admin_settings(self, action, body, store, user_id, flowfile):
         if denied:
             return denied
         from core.expression import _load_global_parameters
+        from core import server_relay_limits as limits
         current = _load_global_parameters()
-        values = {item["key"]: str(current.get(item["key"], ""))
-                  for item in SYSTEM_PARAM_MANIFEST}
-        return _json(flowfile, {"manifest": SYSTEM_PARAM_MANIFEST, "values": values})
+        values = {}
+        manifest = []
+        for item in SYSTEM_PARAM_MANIFEST:
+            key = item["key"]
+            entry = dict(item)
+            if key in limits.RELAY_LIMIT_KEYS:
+                values[key] = limits.effective_limit(key)
+                if limits.env_override(key):
+                    entry["locked"] = f"Set by PAWFLOW_{key.upper()} in the server environment"
+            else:
+                values[key] = str(current.get(key, ""))
+            manifest.append(entry)
+        return _json(flowfile, {"manifest": manifest, "values": values})
 
     if action == "system_param_set":
         denied = _require_admin(flowfile)
@@ -538,6 +620,9 @@ def _handle_admin_settings(self, action, body, store, user_id, flowfile):
         key = str(body.get("key", "") or "").strip()
         if key not in _MANIFEST_BY_KEY:
             return _json(flowfile, {"error": f"Unsupported system parameter '{key}'"}, "400")
+        from core import server_relay_limits as limits
+        if key in limits.RELAY_LIMIT_KEYS:
+            return _set_relay_limit(flowfile, key, body.get("value", ""))
         _set_global_param(key, body.get("value", ""))
         return _json(flowfile, {"ok": True})
 

@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **Relay CPU and memory limits in the GUI.** System Parameters has a *Server
+  relays* section for `server_relay_cpus`, `server_relay_memory` and their
+  minimal-relay counterparts. A change is validated, saved, and applied at
+  once to the running relay containers of that kind with `docker update`; the
+  dialog says which containers took it. A value forced by the server
+  environment is shown read-only.
+
+### Fixed
+
+- **Saved relay limits broke the relay spawn.** A `server_relay_cpus` or
+  `server_relay_memory` value in `global_parameters.json` reached `docker run`
+  as a `ConfigValue` object instead of text, so the relay container could not
+  start. Settings are now read as text, and an empty value falls back to the
+  default.
+
 ## [1.0.0-beta.345] — 2026-12-18
 
 ### Fixed

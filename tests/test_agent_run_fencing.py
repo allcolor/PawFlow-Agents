@@ -677,7 +677,7 @@ def _conn_session():
         term_mgr=None, children=None, child_cfg=None,
         term_send=lambda _f: None, fuse_clients=(None, None, None),
         remote_mount_mgr=None,
-        resolve_spawn_docker_env=lambda: None)
+        resolve_spawn_docker_env=lambda: None, relay_id="ws-test")
     return ConnSession(context), frames
 
 

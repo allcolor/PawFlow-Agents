@@ -261,6 +261,7 @@ def test_desktop_commands_preserve_wire_order_outside_the_pool():
     executed = []
     session.pool = types.SimpleNamespace(
         submit=lambda fn, *args: submitted.append((fn, args)))
+    session.relay_id = "ws-test"
     session.inflight_lock = threading.Lock()
     session.inflight_cmds = {}
     session.send_lock = threading.Lock()

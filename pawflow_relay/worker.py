@@ -525,6 +525,7 @@ def _ws_connect(url, token, secret, relay_id, root_dir, readonly, allow_exec=Fal
                 term_send=_term_send, fuse_clients=_fuse_clients,
                 remote_mount_mgr=_remote_mount_mgr,
                 resolve_spawn_docker_env=_resolve_spawn_docker_env,
+                relay_id=relay_id,
                 tool_client=_tool_clients[0]))
             # Watermarks received during the handshake arm the session
             # BEFORE any command can be dispatched.

@@ -67,6 +67,7 @@ def _ctx(frames, **over):
         fuse_clients=(None, None, None),
         remote_mount_mgr=None,
         resolve_spawn_docker_env=lambda: object(),
+        relay_id="ws-test",
     )
     base.update(over)
     return ConnContext(**base)
@@ -482,3 +483,29 @@ def test_remote_mount_manifest_reconciles(monkeypatch):
     s.run()
     assert done.wait(2.0)
     assert reconciled == [{"a": 1}]
+
+
+def test_command_log_line_names_the_logical_relay_local_and_paths():
+    line = ml._command_log_line("WinE", {
+        "action": "copy_file", "path": "/w/a.txt", "dest_path": "/w/b.txt",
+        "local": True})
+    assert line == ("[FSRelay] [WinE] Command: copy_file local=true "
+                    "path=/w/a.txt dest_path=/w/b.txt\n")
+    # A command line or file content is never logged.
+    line = ml._command_log_line("WinE", {
+        "action": "exec", "path": "/w", "command": "echo SECRET",
+        "content": "SECRET"})
+    assert line == "[FSRelay] [WinE] Command: exec local=false path=/w\n"
+
+
+def test_session_logs_each_command_with_its_relay(capsys):
+    s = ConnSession(_ctx([_cmd("read_file", "q1", path="/w/x.py"), CLOSE]))
+    s.run()
+    assert _wait_until(lambda: s.inflight_cmds == {})
+    assert ("[FSRelay] [ws-test] Command: read_file local=false path=/w/x.py"
+            in capsys.readouterr().err)
+
+
+def test_session_requires_a_relay_id():
+    with pytest.raises(ValueError, match="relay_id"):
+        ConnSession(_ctx([CLOSE], relay_id=""))

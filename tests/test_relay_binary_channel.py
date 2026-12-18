@@ -131,6 +131,7 @@ def _ctx(frames, executed, sends):
         fuse_clients=(None, None, None),
         remote_mount_mgr=None,
         resolve_spawn_docker_env=lambda: object(),
+        relay_id="ws-test",
     )
 
 

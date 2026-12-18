@@ -14,6 +14,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   WSL docker" again, twice per refresh of the window. Once WSL docker has
   reached an engine, the app now goes straight to it for the rest of the
   session and logs the fallback once.
+- **Relay Desktop log lines lost their relay name.** Relay output was logged
+  chunk by chunk, so only the first line of a chunk carried the physical relay
+  name and a line cut across two chunks was split. Output is now logged line
+  by line, each with its relay name.
+
+### Changed
+
+- **Relay command log lines say where a command runs.** `[FSRelay] Command:`
+  now names the logical relay and shows `local=true|false`, the path and, for a
+  copy or a move, the destination: `[FSRelay] [WinE] Command: write_file
+  local=false path=/workspace/a.py`. Command lines and file contents are never
+  logged.
 
 ## [1.0.0-beta.346] — 2026-12-18
 

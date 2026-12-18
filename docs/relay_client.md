@@ -292,7 +292,13 @@ pending. Force is never chosen automatically, and it never releases a launcher
 that is genuinely still running.
 Relay Desktop appends everything it logs to `<app data>/logs/relay-desktop.log`
 (bounded to 5 MB), so a failed disconnect can be read after the fact instead of
-surviving only in the window that reported it.
+surviving only in the window that reported it. Relay output is logged one line
+per entry, each prefixed with the physical relay it came from. Every command a
+relay receives is logged with the logical relay it targets, whether it runs on
+the host, and where:
+`[FSRelay] [<relay_id>] Command: <action> local=<true|false> path=<path>`
+(plus `dest_path=` for a copy or a move). Command lines, file contents and
+environments are never logged.
 
 `PAWFLOW_RELAY_DOCKER` selects one Docker executable path for both Relay Desktop
 and the Python runtime, including container cleanup. Paths containing spaces

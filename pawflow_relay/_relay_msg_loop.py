@@ -85,6 +85,21 @@ _STREAM_CLOSE_ACTIONS = frozenset({
 _POOL_WAIT_LOG_SECONDS = 5.0
 
 
+def _command_log_line(relay_id: str, msg: dict) -> str:
+    """One log line per command: which logical relay, where, on what.
+
+    Only the location fields are logged (``path``, ``dest_path``) -- never a
+    command line, file content or environment, which can carry secrets.
+    """
+    parts = [f"[FSRelay] [{relay_id}] Command: {msg.get('action', '?')}",
+             f"local={str(bool(msg.get('local'))).lower()}"]
+    if msg.get("path"):
+        parts.append(f"path={msg['path']}")
+    if msg.get("dest_path"):
+        parts.append(f"dest_path={msg['dest_path']}")
+    return " ".join(parts) + "\n"
+
+
 @dataclass
 class ConnContext:
     """Connection-scoped resources the message loop closes over.
@@ -108,6 +123,9 @@ class ConnContext:
     fuse_clients: tuple  # (server, filestore, skills) ServerFsClient | None
     remote_mount_mgr: Optional[Any]
     resolve_spawn_docker_env: Callable  # () -> DockerEnv
+    # The logical relay this connection serves: one physical relay process
+    # carries several (its workspaces, spawned children), all in one log.
+    relay_id: str
     # ServerFsClient behind the loopback tool bridge (tool_bridge.py), or None.
     tool_client: Optional[Any] = None
 
@@ -116,7 +134,10 @@ class ConnSession:
     """Drives one WS connection's message loop until it disconnects."""
 
     def __init__(self, ctx: ConnContext):
+        if not ctx.relay_id:
+            raise ValueError("ConnContext.relay_id is required")
         self.ctx = ctx
+        self.relay_id = ctx.relay_id
         self.sock = ctx.sock
         self.send_lock = ctx.send_lock
         self.ws_frame_send = ctx.ws_frame_send
@@ -408,7 +429,7 @@ class ConnSession:
 
     def _handle_command(self, msg: dict):
         request_id = msg.get("request_id", "")
-        sys.stderr.write(f"[FSRelay] Command: {msg.get('action', '?')}\n")
+        sys.stderr.write(_command_log_line(self.relay_id, msg))
         if self._fence_refuses(msg):
             sys.stderr.write(
                 f"[FSRelay] fence refuses {msg.get('action', '?')} "

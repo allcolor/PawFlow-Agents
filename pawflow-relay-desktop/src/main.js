@@ -123,6 +123,25 @@ function runRelayClientJson(args = [], stdinInput = null) {
   });
 }
 
+// A pipe hands over chunks, not lines: several lines in one chunk, or a line
+// cut across two. The log prefixes each entry with its source, so a chunk
+// logged as-is left every line after its first without the relay name. Feed
+// the log whole lines, one entry each; flush() logs a last unterminated line.
+function lineLogSink(name) {
+  let pending = '';
+  const sink = chunk => {
+    pending += chunk.toString();
+    const lines = pending.split('\n');
+    pending = lines.pop();
+    for (const line of lines) appendLog(name, `${line.replace(/\r$/, '')}\n`);
+  };
+  sink.flush = () => {
+    if (pending) appendLog(name, `${pending.replace(/\r$/, '')}\n`);
+    pending = '';
+  };
+  return sink;
+}
+
 function runCommand(command, args = [], options = {}) {
   return new Promise((resolve, reject) => {
     const proc = spawn(command, args, {
@@ -133,18 +152,22 @@ function runCommand(command, args = [], options = {}) {
     let stdout = '';
     let stderr = '';
     const logName = options.logName || '';
+    const outLog = logName ? lineLogSink(logName) : null;
+    const errLog = logName ? lineLogSink(logName) : null;
     proc.stdout.on('data', chunk => {
       const text = chunk.toString();
       stdout += text;
-      if (logName) appendLog(logName, text);
+      if (outLog) outLog(text);
     });
     proc.stderr.on('data', chunk => {
       const text = chunk.toString();
       stderr += text;
-      if (logName) appendLog(logName, text);
+      if (errLog) errLog(text);
     });
     proc.on('error', reject);
     proc.on('close', code => {
+      if (outLog) outLog.flush();
+      if (errLog) errLog.flush();
       if (code === 0) {
         resolve(stdout);
       } else {
@@ -745,18 +768,22 @@ function loginServer(name) {
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let output = '';
+    const outLog = lineLogSink(`server:${name}`);
+    const errLog = lineLogSink(`server:${name}`);
     proc.stdout.on('data', chunk => {
       const text = chunk.toString();
       output += text;
-      appendLog(`server:${name}`, text);
+      outLog(text);
     });
     proc.stderr.on('data', chunk => {
       const text = chunk.toString();
       output += text;
-      appendLog(`server:${name}`, text);
+      errLog(text);
     });
     proc.on('error', reject);
     proc.on('close', code => {
+      outLog.flush();
+      errLog.flush();
       if (code === 0) {
         resolve({ ok: true, output });
       } else {
@@ -793,10 +820,14 @@ async function startRelayProcess(name) {
   const entry = { proc, stopRequested: false, startedAt: Date.now() };
   runningRelays.set(name, entry);
   appendLog(name, `[relay] starting ${name}\n`);
-  proc.stdout.on('data', chunk => appendLog(name, chunk.toString()));
-  proc.stderr.on('data', chunk => appendLog(name, chunk.toString()));
+  const outLog = lineLogSink(name);
+  const errLog = lineLogSink(name);
+  proc.stdout.on('data', outLog);
+  proc.stderr.on('data', errLog);
   proc.on('error', err => appendLog(name, `[relay] error: ${err.message}\n`));
   proc.on('close', code => {
+    outLog.flush();
+    errLog.flush();
     if (runningRelays.get(name) === entry) {
       runningRelays.delete(name);
     }

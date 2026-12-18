@@ -77,8 +77,16 @@ childProcess.spawn = (command, args) => {
 const handlers = {};
 const appEvents = {};
 let loginItem = null;
+const logs = [];
 class FakeWindow extends EventEmitter {
-  constructor(options) { super(); this.options = options; this.webContents = { send() {}, isDestroyed: () => false }; }
+  constructor(options) {
+    super();
+    this.options = options;
+    this.webContents = {
+      send: (channel, payload) => { if (channel === 'relay-log') logs.push(`${payload.name}|${payload.text}`); },
+      isDestroyed: () => false,
+    };
+  }
   loadFile() {}
   isDestroyed() { return false; }
   show() {}
@@ -181,9 +189,18 @@ require(path.resolve(__dirname, '..', 'pawflow-relay-desktop', 'src', 'main.js')
   }
 
   // Quitting stops the relay but keeps it in the list for the next launch.
+  // Relay output comes in chunks, not lines: every line is its own log entry
+  // (so each one carries the relay name), and a cut line is joined first.
+  logs.length = 0;
+  relayProcs[3].stdout.emit('data', Buffer.from('[Relay] one\r\n[Relay] tw'));
+  relayProcs[3].stdout.emit('data', Buffer.from('o\n[Relay] tail'));
+  assert.deepStrictEqual(logs, ['A|[Relay] one\n', 'A|[Relay] two\n']);
+
   appEvents['before-quit']({ preventDefault() {} });
   await flush();
   assert.ok(relayProcs[3].signalCode);
+  // The unterminated last line is not lost when the process ends.
+  assert.ok(logs.includes('A|[Relay] tail\n'), logs.join(''));
   assert.deepStrictEqual(saved().connectedRelays, ['A']);
   assert.deepStrictEqual(pendingRetries(), []);
 

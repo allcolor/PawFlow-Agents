@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.0.0-beta.347] — 2026-12-18
+
 ### Fixed
 
 - **Relay Desktop repeated the WSL docker fallback on every call.** On Windows

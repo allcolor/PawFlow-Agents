@@ -95,8 +95,10 @@ The wrapper uses WSL cleanup for broken UNC `node_modules` directories and
 Electron.
 
 When Docker Desktop is available only through WSL, the app first tries the
-Windows `docker` CLI and then falls back to `wsl.exe docker`. Set the distro
-explicitly when needed:
+Windows `docker` CLI and then falls back to `wsl.exe docker`. Once WSL docker
+has reached an engine, the app uses it directly for the rest of the session and
+logs the fallback only once (restart the app after starting Docker Desktop on
+Windows to switch back). Set the distro explicitly when needed:
 
 ```powershell
 $env:PAWFLOW_RELAY_WSL_DISTRO = "Ubuntu-24.04"

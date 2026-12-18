@@ -189,10 +189,28 @@ async function wslPath(winPath) {
   return (await runWslCommand(['wslpath', '-a', winPath])).trim();
 }
 
-async function runDocker(args, options = {}) {
+// Docker Desktop reachable only through WSL: once `wsl.exe docker` has reached
+// an engine after the Windows CLI could not, later calls go straight to WSL for
+// the rest of the session. Retrying the Windows CLI first on every call spawned
+// a doomed docker.exe and logged the fallback twice per UI refresh.
+let dockerViaWsl = false;
+
+async function runDockerWithFallback(args, options, wslDockerArgs) {
   if (process.env.PAWFLOW_RELAY_DOCKER) {
     return runCommand(dockerCommand(), args, options);
   }
+  const viaWsl = async () => {
+    try {
+      const out = await runWslCommand(['docker', ...(await wslDockerArgs())], options);
+      dockerViaWsl = true;
+      return out;
+    } catch (err) {
+      // The engine answered (a missing image, a failed build): WSL is the one.
+      if (!dockerConnectError(err.message)) dockerViaWsl = true;
+      throw err;
+    }
+  };
+  if (dockerViaWsl) return viaWsl();
   try {
     return await runCommand('docker', args, options);
   } catch (err) {
@@ -200,25 +218,20 @@ async function runDocker(args, options = {}) {
       throw err;
     }
     appendLog('docker', '[docker] Windows Docker unavailable; trying WSL docker\n');
-    return runWslCommand(['docker', ...args], options);
+    return viaWsl();
   }
 }
 
+async function runDocker(args, options = {}) {
+  return runDockerWithFallback(args, options, async () => args);
+}
+
 async function runDockerBuild(imageName, contextDir, options = {}, extraArgs = []) {
-  const args = ['build', ...extraArgs, '-t', imageName, contextDir];
-  if (process.env.PAWFLOW_RELAY_DOCKER) {
-    return runCommand(dockerCommand(), args, options);
-  }
-  try {
-    return await runCommand('docker', args, options);
-  } catch (err) {
-    if (process.platform !== 'win32' || !dockerConnectError(err.message)) {
-      throw err;
-    }
-    appendLog('docker', '[docker] Windows Docker unavailable; trying WSL docker\n');
-    const wslContextDir = await wslPath(contextDir);
-    return runWslCommand(['docker', 'build', ...extraArgs, '-t', imageName, wslContextDir], options);
-  }
+  return runDockerWithFallback(
+    ['build', ...extraArgs, '-t', imageName, contextDir],
+    options,
+    async () => ['build', ...extraArgs, '-t', imageName, await wslPath(contextDir)],
+  );
 }
 
 // -- CLI image (pawflow-claude-code) ------------------------------------------

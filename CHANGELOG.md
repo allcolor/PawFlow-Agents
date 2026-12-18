@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Relay Desktop repeated the WSL docker fallback on every call.** On Windows
+  with Docker reachable only through WSL, every Docker call first spawned the
+  Windows `docker` CLI, failed, and logged "Windows Docker unavailable; trying
+  WSL docker" again, twice per refresh of the window. Once WSL docker has
+  reached an engine, the app now goes straight to it for the rest of the
+  session and logs the fallback once.
+
 ## [1.0.0-beta.346] — 2026-12-18
 
 ### Added

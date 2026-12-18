@@ -209,17 +209,19 @@ def _set_relay_limit(flowfile, key: str, raw_value: Any):
     """
     from core import server_relay_limits as limits
 
-    try:
-        value = limits.normalize_limit(key, raw_value)
-    except ValueError as exc:
-        return _json(flowfile, {"error": str(exc)}, "400")
+    # An environment override wins and is never saved: compare with it before
+    # validating, so the value the server really uses is always accepted.
     forced = limits.env_override(key)
     if forced:
-        if value != forced.strip().lower():
+        if str(raw_value or "").strip().lower() != forced.strip().lower():
             return _json(flowfile, {
                 "error": f"{key} is set to {forced} by PAWFLOW_{key.upper()} "
                          "in the server environment; change it there"}, "400")
         return _json(flowfile, {"ok": True})
+    try:
+        value = limits.normalize_limit(key, raw_value)
+    except ValueError as exc:
+        return _json(flowfile, {"error": str(exc)}, "400")
     previous = limits.effective_limit(key)
     _set_global_param(key, value)
     result: Dict[str, Any] = {"ok": True}

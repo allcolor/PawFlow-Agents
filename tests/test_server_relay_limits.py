@@ -157,6 +157,9 @@ def test_invalid_value_is_refused_and_not_saved(no_env, monkeypatch):
 
 
 def test_env_override_refuses_a_different_value(no_env, monkeypatch):
+    # The forced value is compared before the host-CPU range check: it is what
+    # the server uses, even on a host with fewer CPUs (CI runners have 4).
+    monkeypatch.setattr(limits.os, "cpu_count", lambda: 4)
     monkeypatch.setenv("PAWFLOW_SERVER_RELAY_CPUS", "8")
     docker = _Docker(["pawflow-relay-srv-MyWorkspace"])
     monkeypatch.setattr(limits.subprocess, "run", docker)

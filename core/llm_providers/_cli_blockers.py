@@ -73,6 +73,15 @@ _RATE_LIMIT_PATTERNS = (
     r"limit will reset",
     # Codex: "You've hit your usage limit. ... try again at 3:05 PM."
     r"hit your usage limit",
+    # Codex 0.179 replaced that banner with a menu that waits for a choice:
+    # "Usage limit reached" / "Your included usage is exhausted. Choose an
+    # option below to continue." -- the exact screen GameDev sat on for 66
+    # minutes on 2026-12-19. Its credit and spend variants block the same way.
+    r"\busage limit reached\b",
+    r"included usage is exhausted",
+    r"\bout of credits\b",
+    r"\bhit your spend cap\b",
+    r"\breached your workspace credit limit\b",
 )
 
 #: Claude Code: "API Error: 401 ... authentication_error ... OAuth token has
@@ -103,6 +112,12 @@ _QUESTION_PATTERNS = (
     r"enter to confirm",
     r"enter to select",
     r"switch to (?:a |the )?(?:different )?(?:model|account)",
+    # Codex 0.179 menu footers: "Press a number to choose · esc to dismiss ·
+    # type to continue" and "↑↓ choose · enter select · esc dismiss".
+    r"press a number to choose",
+    r"\benter select\b",
+    r"\besc (?:to )?dismiss\b",
+    r"choose an option below",
 )
 
 

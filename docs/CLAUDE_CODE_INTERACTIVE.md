@@ -468,10 +468,14 @@ Timing controls are read once when the provider modules are imported:
 - A TUI that is blocked waiting for input is surfaced instead of waited on.
   The pane is the only place that says a turn cannot progress: a rate-limit
   banner (`429`, `reached your session usage limit`, `limit will reset`, Codex's `hit your
-  usage limit`) or an authentication failure (`API Error: 401`,
+  usage limit`, and Codex 0.179's `Usage limit reached` / `Your included usage
+  is exhausted` menu with its `out of credits`, `hit your spend cap` and
+  `reached your workspace credit limit` variants) or an authentication failure (`API Error: 401`,
   `authentication_error`, expired or already-used OAuth token, `Please run
   /login`, `401 Unauthorized`) stops the CLI from issuing requests, and a
-  question or a model menu waits for a keystroke nobody sends.
+  question or a model menu waits for a keystroke nobody sends (Codex 0.179 menu
+  footers `Press a number to choose`, `enter select`, `esc dismiss` and
+  `Choose an option below` count as questions).
   Both used to look like a silent but healthy turn - no event, no `Stop` hook,
   an agent stuck in Active Agents. After the same silence window as the
   liveness probe (so an in-flight answer is never mistaken for a blocked one),
@@ -1860,6 +1864,20 @@ that detail only when the `Stop` hook arrives with the failure still standing
 `PAWFLOW_CODEX_FAILED_EXCHANGE_RETRY_GRACE_SECONDS` (default 120; `_MS` variant
 accepted). The raised `LLMCallError` is not retryable by the driver: the prompt
 is consumed, and `429`/rate-limit wording classifies it as `rate_limited`.
+
+An upstream `error` event is read, not dropped. On the WebSocket transport an
+upstream failure is one frame, `{"type": "error", "status": 429, "error":
+{"type": "usage_limit_reached", "message": ..., "resets_in_seconds": ...}}`, and
+the proxy republishes an HTTP error body (`{"error": {...}}`) as the same event,
+with the HTTP status, beside the `response_ignored` the 429 counter still uses.
+An error type Codex never retries (`usage_limit_reached`, `usage_not_included`,
+`quota_exceeded`, `api_spend_limit_exceeded`, `spend_control_reached`, and the
+`workspace_*` credit and usage limits) fails the turn at once as a
+non-retryable `rate_limited` `LLMCallError` naming the type, the status and the
+reset time. Codex answers such a limit once, fires no `Stop` hook and waits at
+a menu, so neither the three-429 counter nor the retry grace could ever end
+the turn: on 2026-12-19 a Codex agent stayed in Active Agents for 66 minutes.
+Any other `error` frame is a failed exchange and gets the retry grace above.
 
 Cold and warm context follow the same binary rule as every CLI provider. A live
 container receives only the delta. If no matching live container exists, the

@@ -34,6 +34,22 @@ _FAILED_EXCHANGE_RETRY_GRACE_SECONDS = _env_seconds(
     default=120.0,
 )
 
+# Upstream error types Codex never retries: it ends the turn and, from 0.179
+# on, waits at a "Usage limit reached ... Choose an option below" menu. No
+# Stop hook, no further request -- the only event is the error itself, so it
+# has to fail the PawFlow turn at once (GameDev, 2026-12-19: 66 minutes in
+# Active Agents). Names as compiled into codex-cli 0.179.0.
+_CODEX_TERMINAL_ERROR_TYPES = frozenset({
+    "usage_limit_reached",
+    "usage_not_included",
+    "quota_exceeded",
+    "api_spend_limit_exceeded",
+    "spend_control_reached",
+    "workspace_member_credits_depleted",
+    "workspace_owner_usage_limit_reached",
+    "workspace_member_usage_limit_reached",
+})
+
 
 def _failed_exchange_error(detail: str, why: str) -> LLMCallError:
     """Build the terminal error for a failed exchange Codex did not recover.
@@ -45,11 +61,44 @@ def _failed_exchange_error(detail: str, why: str) -> LLMCallError:
     rate_limited = bool(
         re.search(r"\b429\b", detail)
         or "rate limit" in lowered or "rate_limit" in lowered
-        or "usage limit" in lowered)
+        or "usage limit" in lowered or "usage_limit" in lowered
+        or any(kind in lowered for kind in _CODEX_TERMINAL_ERROR_TYPES))
     return LLMCallError(
         f"Codex interactive turn failed ({why}): {detail}",
         category="rate_limited" if rate_limited else "unknown",
         retryable=False, provider="codex-interactive")
+
+
+def describe_error_event(payload: dict) -> tuple[str, str]:
+    """Return ``(error_type, detail)`` for a Responses ``error`` event.
+
+    The WebSocket transport carries an upstream failure as one frame,
+    ``{"type": "error", "status": 429, "error": {"type": ..., "message":
+    ..., "resets_in_seconds": ...}}``; the proxy republishes an HTTP error body
+    in the same shape. The detail names the type, the status and the reset
+    time when the provider gave one, because that is what the user acts on.
+    """
+    error = payload.get("error")
+    error = error if isinstance(error, dict) else {}
+    kind = str(error.get("type") or error.get("code") or "").strip()
+    message = str(error.get("message") or payload.get("message") or "").strip()
+    parts = [part for part in (kind, message) if part]
+    detail = ": ".join(parts) or "Codex Responses error"
+    status = payload.get("status") or payload.get("status_code")
+    if status:
+        detail = f"HTTP {status} {detail}"
+    resets_in = error.get("resets_in_seconds")
+    resets_at = error.get("resets_at")
+    try:
+        if resets_in is not None:
+            detail += f" (resets in {int(float(resets_in))}s)"
+        elif resets_at is not None:
+            stamp = time.strftime(
+                "%Y-%m-%d %H:%M:%S UTC", time.gmtime(float(resets_at)))
+            detail += f" (resets at {stamp})"
+    except (TypeError, ValueError, OverflowError, OSError):
+        pass
+    return kind, detail
 
 
 def elide_echoed_results(result: str, echoed: list) -> str:
@@ -203,6 +252,22 @@ class _CodexInteractiveTurnCoordinator(_CCITurnCoordinator):
             "%.0fs for Codex's own retry before failing the turn: %s",
             self.session_token[:8], _FAILED_EXCHANGE_RETRY_GRACE_SECONDS,
             detail)
+
+    def _observe_error_event(self, payload: dict) -> None:
+        """Handle an upstream ``error`` event (WebSocket frame or HTTP body).
+
+        It used to be dropped: the coordinator matched ``response.failed``
+        only, and a usage limit arrives as this event alone. A type Codex never
+        retries fails the turn now; any other error is a failed exchange that
+        Codex retries itself, so it gets the same grace as ``response.failed``.
+        """
+        kind, detail = describe_error_event(payload)
+        if kind.lower() in _CODEX_TERMINAL_ERROR_TYPES:
+            logger.warning(
+                "[codex-interactive] session=%s upstream error Codex does not "
+                "retry: %s", self.session_token[:8], detail)
+            raise _failed_exchange_error(detail, "Codex does not retry it")
+        self._defer_failed_exchange(detail)
 
     def _raise_if_failed_exchange_overdue(self) -> None:
         if not self._failed_exchange_detail or self._stop_seen:
@@ -493,6 +558,9 @@ class _CodexInteractiveTurnCoordinator(_CCITurnCoordinator):
             except (TypeError, ValueError):
                 output_index = 0
 
+            if ptype == "error":
+                self._observe_error_event(payload)
+                continue
             if ptype in {"response.created", "response.in_progress"}:
                 if ptype == "response.created":
                     self._finalize_message_text()

@@ -109,6 +109,45 @@ def test_menu_hint_in_the_last_lines_is_a_question():
     assert detect_cli_blocker(pane).kind == "question"
 
 
+def test_codex_usage_limit_menu_is_a_rate_limit():
+    """The Codex 0.179 menu GameDev sat on for 66 minutes (2026-12-19)."""
+    pane = ("• I will continue with the next asset.\n"
+            "Usage limit reached\n"
+            "Your included usage is exhausted. Choose an option below to "
+            "continue.\n"
+            "› 1. Switch to gpt-6-luna\n"
+            "  2. Use a usage limit reset\n"
+            "  3. Purchase more credits\n"
+            "Press a number to choose · esc to dismiss · type to continue\n")
+    blocker = detect_cli_blocker(pane)
+    assert blocker.kind == "rate_limited"
+    assert blocker.excerpt == "Usage limit reached"
+
+
+@pytest.mark.parametrize("pane", [
+    "Your workspace is out of credits. Add credits to continue using Codex.",
+    "You hit your spend cap set in your workspace.",
+    "You've reached your workspace credit limit",
+])
+def test_codex_credit_and_spend_blocks_are_rate_limits(pane):
+    assert detect_cli_blocker(pane).kind == "rate_limited"
+
+
+@pytest.mark.parametrize("footer", [
+    "Press a number to choose · esc to dismiss · type to continue",
+    "↑↓ choose · enter select · esc dismiss · type to continue",
+])
+def test_codex_menu_footers_are_questions(footer):
+    pane = f"Resume paused goal?\n› 1. Resume\n  2. Keep it paused\n{footer}\n"
+    assert detect_cli_blocker(pane).kind == "question"
+
+
+def test_a_codex_menu_footer_while_working_is_not_a_question():
+    pane = ("↑↓ choose · enter select · esc dismiss\n"
+            "• Working (12s • esc to interrupt)\n")
+    assert detect_cli_blocker(pane) is None
+
+
 def test_a_question_that_scrolled_up_is_not_a_question():
     """Only the lines a live prompt could occupy count."""
     lines = ["Do you want to apply this change? [y/n]"]

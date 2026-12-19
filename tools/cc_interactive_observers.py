@@ -671,6 +671,7 @@ class HTTPResponseObserver:
                 {"type": "sse", "request_id": request_id},
                 content_length=0,
                 encoding=encoding,
+                status=status,
             ))
         else:
             self.body_observer = ChunkedBodyObserver(_NullObserver())
@@ -726,6 +727,7 @@ class HTTPResponseObserver:
                 {"type": "sse", "request_id": request_id},
                 content_length=len(body),
                 encoding=encoding,
+                status=status,
             )
             try:
                 json_observer.feed(body)
@@ -734,10 +736,12 @@ class HTTPResponseObserver:
                 _log(f"json leaf observer failed; framing continues: {exc}")
 
 class JSONResponseObserver:
-    def __init__(self, base_event: dict, content_length: int = 0, encoding: str = ""):
+    def __init__(self, base_event: dict, content_length: int = 0, encoding: str = "",
+                 status: str = ""):
         self.base_event = base_event
         self.content_length = max(0, int(content_length or 0))
         self.encoding = encoding or ""
+        self.status = str(status or "")
         self.buf = b""
         self.emitted = False
 
@@ -777,6 +781,7 @@ class JSONResponseObserver:
             f"json_response request={self.base_event.get('request_id', '')} "
             f"type={ptype or '-'} keys={sorted(payload.keys())[:10]}")
         if ptype != "message":
+            self._emit_provider_error(payload)
             self._ignore("json_type_not_message", str(ptype))
             return
         content = payload.get("content") or []
@@ -849,6 +854,30 @@ class JSONResponseObserver:
         if len(message_delta) > 1:
             self._emit("message_delta", message_delta)
         self._emit("message_stop", {"type": "message_stop"})
+
+    def _emit_provider_error(self, payload: dict) -> None:
+        """Publish an HTTP error body as an ``error`` event, beside the ignore.
+
+        An HTTP error answer (``{"error": {"type": "usage_limit_reached",
+        ...}}``) used to be reported only as ``response_ignored`` with
+        ``json_type_not_message``: the coordinator learned the status, never
+        why. That is enough for a limit the CLI retries (three 429s fail the
+        turn) and useless for one it never retries -- Codex gives up on
+        ``usage_limit_reached`` after the first answer and waits at a menu.
+        The event has the shape of a Responses WebSocket ``error`` frame, so a
+        coordinator reads both transports the same way; the ignore is still
+        emitted, so the existing 429 accounting is unchanged.
+        """
+        error = payload.get("error")
+        if not isinstance(error, dict):
+            return
+        event = {"type": "error", "error": error}
+        if self.status.isdigit():
+            event["status"] = int(self.status)
+        _log(
+            f"emit json_error request={self.base_event.get('request_id', '')} "
+            f"status={self.status or '-'} error_type={error.get('type', '') or '-'}")
+        self._emit("error", event)
 
     def _ignore(self, reason: str, payload_type: str):
         ev = dict(self.base_event)

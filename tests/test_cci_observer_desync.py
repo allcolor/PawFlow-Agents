@@ -126,3 +126,48 @@ def test_json_response_observer_ignores_undecodable_payloads(monkeypatch):
     j2.finish()
     assert events and events[-1]["type"] == "response_ignored"
     assert events[-1]["reason"] == "json_undecodable"
+
+
+def test_http_error_body_is_published_as_an_error_event(monkeypatch):
+    """A 429 usage-limit body must reach the coordinator with its type.
+
+    Codex never retries ``usage_limit_reached``: one answer, then a menu. The
+    bare ``response_ignored`` said a 429 happened, never which one, and the
+    429 counter needs three. The ignore stays for that counter.
+    """
+    events = []
+    observers = _observers(monkeypatch, events)
+    tracker = observers.HTTPExchangeTracker("conn")
+    from tools.cc_interactive_proxy import HTTPRequestObserver, HTTPResponseObserver
+    req_obs = HTTPRequestObserver(tracker)
+    resp_obs = HTTPResponseObserver(tracker)
+    body = json.dumps({"input": []}).encode()
+    req_obs.feed(("POST /backend-api/codex/responses HTTP/1.1\r\n"
+                  "Content-Length: %d\r\n\r\n" % len(body)).encode() + body)
+    error = {"type": "usage_limit_reached",
+             "message": "The usage limit has been reached",
+             "resets_in_seconds": 1800}
+    payload = json.dumps({"error": error}).encode()
+    resp_obs.feed(("HTTP/1.1 429 Too Many Requests\r\n"
+                   "Content-Type: application/json\r\n"
+                   "Content-Length: %d\r\n\r\n" % len(payload)).encode()
+                  + payload)
+
+    errors = [e for e in events
+              if e["type"] == "sse" and e.get("event") == "error"]
+    assert len(errors) == 1
+    assert errors[0]["request_id"] == "conn"
+    assert errors[0]["payload"] == {
+        "type": "error", "status": 429, "error": error}
+    ignored = [e for e in events if e["type"] == "response_ignored"]
+    assert [e["reason"] for e in ignored] == ["json_type_not_message"]
+
+
+def test_json_body_without_an_error_object_emits_no_error_event(monkeypatch):
+    events = []
+    observers = _observers(monkeypatch, events)
+    j = observers.JSONResponseObserver(
+        {"type": "sse", "request_id": "r"}, status="200")
+    j.feed(json.dumps({"models": []}).encode())
+    j.finish()
+    assert [e["type"] for e in events] == ["response_ignored"]

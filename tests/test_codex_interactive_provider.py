@@ -641,6 +641,66 @@ def test_responses_coordinator_fails_the_turn_when_no_retry_arrives(
         coordinator.run()
 
 
+def test_responses_coordinator_fails_at_once_on_a_usage_limit_frame():
+    # GameDev, 2026-12-19: the WebSocket carried this frame and nothing else.
+    # Codex never retries it and fires no Stop hook; the coordinator ignored
+    # every `error` frame and the agent stayed active for 66 minutes.
+    events = _Events([
+        {"type": "hook", "hook_event_name": "UserPromptSubmit", "input": {}},
+        {"type": "sse", "payload": {
+            "type": "error", "status": 429, "error": {
+                "type": "usage_limit_reached",
+                "message": "The usage limit has been reached",
+                "resets_in_seconds": 1800}}},
+    ])
+    coordinator = _CodexInteractiveTurnCoordinator(events, "session")
+
+    with pytest.raises(LLMCallError) as excinfo:
+        coordinator.run()
+
+    message = str(excinfo.value)
+    assert "usage_limit_reached" in message
+    assert "HTTP 429" in message
+    assert "resets in 1800s" in message
+    assert excinfo.value.category == "rate_limited"
+    assert excinfo.value.retryable is False
+    assert excinfo.value.provider == "codex-interactive"
+
+
+def test_responses_coordinator_gives_a_retryable_error_frame_its_grace(
+        monkeypatch):
+    import core.llm_providers._codex_interactive_turn as turn_mod
+
+    monkeypatch.setattr(
+        turn_mod, "_FAILED_EXCHANGE_RETRY_GRACE_SECONDS", 0.0)
+    events = _Events([
+        {"type": "request_start", "path": "/backend-api/codex/responses"},
+        {"type": "sse", "payload": {
+            "type": "error", "status": 429, "error": {
+                "type": "rate_limit_exceeded", "message": "slow down"}}},
+    ])
+    coordinator = _CodexInteractiveTurnCoordinator(events, "session")
+
+    with pytest.raises(LLMCallError) as excinfo:
+        coordinator.run()
+
+    assert "no retry within" in str(excinfo.value)
+    assert "rate_limit_exceeded: slow down" in str(excinfo.value)
+    assert excinfo.value.category == "rate_limited"
+
+
+def test_describe_error_event_names_the_reset_time():
+    from core.llm_providers._codex_interactive_turn import describe_error_event
+
+    kind, detail = describe_error_event({"type": "error", "error": {
+        "type": "usage_limit_reached", "resets_at": 0}})
+    assert kind == "usage_limit_reached"
+    assert detail == (
+        "usage_limit_reached (resets at 1970-01-01 00:00:00 UTC)")
+    assert describe_error_event({"type": "error"}) == (
+        "", "Codex Responses error")
+
+
 def test_responses_coordinator_shows_the_native_calls_too(monkeypatch):
     # Codex's own tools are not `function_call` items: the shell is a
     # `local_shell_call` carrying an `action`, apply_patch a `custom_tool_call`

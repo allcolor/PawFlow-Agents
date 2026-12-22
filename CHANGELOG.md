@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.0.0-beta.349] — 2026-12-22
+
+### Fixed
+
+- **A Codex agent that hit its usage limit stayed active forever.** The
+  interactive Codex coordinator ignored upstream `error` events, the proxy
+  dropped the body of an HTTP 429, and the terminal probe did not recognize
+  the usage-limit menu of Codex 0.179. The turn now fails with a
+  non-retryable `rate_limited` error that carries the limit type, the HTTP
+  status and the reset time when the provider gives them. Exhausted usage,
+  quota, spend-cap and workspace-credit errors fail the turn at once; other
+  errors still leave Codex its own retry window. PawFlow never answers the
+  menu on the user's behalf.
+
 ## [1.0.0-beta.348] — 2026-12-18
 
 ### Fixed

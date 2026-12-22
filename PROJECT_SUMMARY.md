@@ -1,7 +1,7 @@
 # PawFlow Project Summary — Current State
 
-**Last updated**: 2026-12-18
-**Package version**: `1.0.0b348` (beta.348)
+**Last updated**: 2026-12-22
+**Package version**: `1.0.0b349` (beta.349)
 
 **Status**: functional beta, remaining API changes before 1.0.0 expected to be minor
 

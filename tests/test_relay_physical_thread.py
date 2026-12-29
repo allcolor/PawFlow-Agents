@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from pawflow_relay import _physical_runtime as runtime
-from pawflow_relay import manager
+from pawflow_relay import manager, physical_thread
 from pawflow_relay.physical_thread import PhysicalRelayThread
 
 
@@ -54,6 +54,30 @@ def test_group_health_requires_every_logical_connection(tmp_path):
     relay._api = lambda *args: {"relays": [
         {"relay_id": "One", "connected": True}, {"relay_id": "Two", "connected": True}]}
     assert relay._check_relay_connected() is True
+
+
+def test_packaged_relay_launches_after_its_temporary_bundle_was_deleted(tmp_path, monkeypatch):
+    """A temp cleanup kept WinC/WinD/WinE down for 24 hours on 2026-12-28."""
+    monkeypatch.setenv("PAWFLOW_RELAY_HOME", str(tmp_path / "relay"))
+    monkeypatch.setattr(physical_thread, "SECCOMP_PROFILE", tmp_path / "_MEI1" / "gone.json")
+    monkeypatch.setattr(physical_thread, "_FROZEN_SECCOMP", b'{"version": 1}')
+    permanent = tmp_path / "relay" / "runtime" / "physical-seccomp.json"
+    assert physical_thread._seccomp_profile_path() == str(permanent)
+    assert permanent.read_bytes() == b'{"version": 1}'
+    # Deleted again, or left by an older version: restored at the next launch.
+    permanent.unlink()
+    physical_thread._seccomp_profile_path()
+    assert permanent.read_bytes() == b'{"version": 1}'
+    permanent.write_bytes(b"old")
+    physical_thread._seccomp_profile_path()
+    assert permanent.read_bytes() == b'{"version": 1}'
+    assert [path.name for path in permanent.parent.iterdir()] == [permanent.name]
+
+
+def test_source_checkout_uses_the_profile_in_place(monkeypatch, tmp_path):
+    monkeypatch.setenv("PAWFLOW_RELAY_HOME", str(tmp_path / "relay"))
+    assert physical_thread._seccomp_profile_path() == str(runtime.SECCOMP_PROFILE)
+    assert not (tmp_path / "relay").exists()
 
 
 @pytest.mark.parametrize("profile,expected", [

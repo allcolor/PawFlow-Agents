@@ -154,7 +154,10 @@ bundled `pawflow_relay/physical-seccomp.json`: Moby's default seccomp profile pi
 at `61eaf32614c7c71b60bd8927d3e6a4ffc8ff1f31`, with only `pivot_root` added under
 `CAP_SYS_ADMIN`. Docker's default profile blocks that call even when `SYS_ADMIN`
 allows the preceding mounts. The Docker CLI reads the bundled profile locally;
-the Desktop launcher translates its path for WSL. Real grouped mount, FUSE, network and desktop acceptance is
+the Desktop launcher translates its path for WSL. The packaged relay unpacks its
+data under the user's temporary directory, which a cleanup can empty while the
+relay runs, so it launches from a permanent copy,
+`<relay home>/runtime/physical-seccomp.json`, checked before each `docker run`. Real grouped mount, FUSE, network and desktop acceptance is
 still required before release; source and mocked lifecycle tests alone do not
 establish runtime isolation.
 
@@ -168,6 +171,15 @@ opens `/dev/net/tun` before starting any worker and, if that fails, stops with
 the remedy (`sudo modprobe tun`, or `wsl -u root -- modprobe tun` on Windows)
 instead of the generic "Logical relay network did not become ready". A single
 logical relay does not use this path and never needs `tun`.
+
+In a group, `/tmp` lives in memory. Each logical relay sees only its own files,
+but all of them share one filesystem capped at half the container's memory
+(2 GB with the default 4 GB; `PAWFLOW_RELAY_MEMORY` changes the container
+limit). When it is full, the command that writes gets "No space left on
+device": delete old files in `/tmp`, or point `TMPDIR` at a directory of the
+workspace for large ones. Nothing in `/tmp` survives a container restart. If the
+container still runs out of memory, the kernel kills a command before it kills a
+relay worker, whose loss would disconnect the whole group.
 
 The `Physical Runtime Acceptance` workflow runs the first kernel validation stage
 on a disposable GitHub-hosted Ubuntu runner. It builds the project's minimal relay
@@ -291,10 +303,11 @@ the same action as **Force cleanup**, next to **Retry cleanup**, once a cleanup 
 pending. Force is never chosen automatically, and it never releases a launcher
 that is genuinely still running.
 Relay Desktop appends everything it logs to `<app data>/logs/relay-desktop.log`
-(bounded to 5 MB), so a failed disconnect can be read after the fact instead of
+(bounded to 5 MB, with the previous file kept as `relay-desktop.log.1`), so a
+failed disconnect can be read after the fact instead of
 surviving only in the window that reported it. Relay output is logged one line
 per entry, each prefixed with the physical relay it came from; the window shows
-the local time of each entry, the file a full ISO timestamp. Every command a
+the local time of the latest 2000 entries, the file a full ISO timestamp. Every command a
 relay receives is logged with the logical relay it targets, whether it runs on
 the host, and where:
 `[FSRelay] [<relay_id>] Command: <action> rid=<id> local=<true|false> path=<path>`

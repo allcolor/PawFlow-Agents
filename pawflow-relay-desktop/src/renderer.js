@@ -19,11 +19,16 @@ function toast(message, isError = false) {
   setTimeout(() => el.classList.remove('visible'), 3200);
 }
 
+// A relay logs two lines per command: without a cap the view grew to gigabytes
+// over a week. relay-desktop.log keeps the longer history.
+const MAX_LOG_ENTRIES = 2000;
+
 function appendLog(name, text) {
   const logs = $('#logs');
   // Local time of display; relay-desktop.log keeps the full ISO timestamp.
   const time = new Date().toTimeString().slice(0, 8);
-  logs.textContent += `${time} [${name}] ${text}`;
+  logs.append(document.createTextNode(`${time} [${name}] ${text}`));
+  while (logs.childNodes.length > MAX_LOG_ENTRIES) logs.firstChild.remove();
   logs.scrollTop = logs.scrollHeight;
 }
 

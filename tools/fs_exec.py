@@ -16,6 +16,7 @@ from fs_common import (
     _translate_path,
     _to_host_path,
     detect_available_shells,
+    prefer_as_oom_victim,
     run_cancellable as _run_cancellable,
     user_bin_path,
     windows_shell_cwd,
@@ -369,6 +370,7 @@ def action_exec_stream(root_dir: str, path: str, req: Dict[str, Any], *,
         popen_kwargs["env"] = env
 
     proc = subprocess.Popen(cmd if not popen_kwargs.get("shell") else cmd, **popen_kwargs)  # nosec B603
+    prefer_as_oom_victim(proc)
     _request_id = req.get("request_id", "")
     register_inflight_proc(_request_id, proc)
 

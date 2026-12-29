@@ -637,8 +637,10 @@ function appendLogToFile(name, text) {
     const target = desktopLogPath();
     fs.mkdirSync(path.dirname(target), { recursive: true });
     if (desktopLogBytes > DESKTOP_LOG_MAX_BYTES) {
-      fs.rmSync(target, { force: true });
       desktopLogBytes = 0;
+      // Keep the previous file: a relay retrying in a loop fills the new one
+      // and would erase the cause of the failure being looked for.
+      fs.renameSync(target, `${target}.1`);
     }
     const body = String(text);
     const line = `[${new Date().toISOString()}]${name ? ` [${name}]` : ''} ${body.endsWith('\n') ? body : `${body}\n`}`;

@@ -62,6 +62,11 @@ def worker_probe(name, mode, round_number):
     check(not Path("/.physical-old-root").exists(), "Original root remains reachable")
     check(not (source(peer) / "workspace/sentinel").exists(), "Sibling staging is exposed")
     check(not Path("/var/run/docker.sock").exists(), "Docker socket is exposed")
+    tmp_filesystem = os.statvfs("/tmp")
+    tmp_size = tmp_filesystem.f_frsize * tmp_filesystem.f_blocks
+    check(tmp_size == 1024 ** 3, f"/tmp is not half of the 2g container limit: {tmp_size}")
+    check(not list(Path("/tmp").glob("owner-*")), "Sibling /tmp is visible")
+    Path("/tmp/owner-" + name).write_text(name)
     forbidden = ("synthetic-token-" + peer).encode()
     for path in Path("/proc").glob("[0-9]*/environ"):
         try:

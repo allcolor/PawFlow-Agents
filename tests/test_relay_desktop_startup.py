@@ -34,4 +34,4 @@ def test_startup_settings_are_exposed_to_the_home_panel():
 def test_window_log_entries_are_timestamped():
     renderer = (SRC / "renderer.js").read_text(encoding="utf-8")
     assert "new Date().toTimeString().slice(0, 8)" in renderer
-    assert "logs.textContent += `${time} [${name}] ${text}`;" in renderer
+    assert "document.createTextNode(`${time} [${name}] ${text}`)" in renderer

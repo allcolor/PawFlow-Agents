@@ -168,6 +168,22 @@ def _start_new_process_group(popen_kwargs: dict) -> None:
         popen_kwargs["start_new_session"] = True
 
 
+def prefer_as_oom_victim(proc) -> None:
+    """Make a command, not the relay worker, the first choice of the OOM killer.
+
+    Only inside a container: there, losing the worker takes every connection of
+    the relay down, while losing the command fails one call. Best effort: the
+    command may already have exited.
+    """
+    if not os.path.exists("/.dockerenv"):
+        return
+    try:
+        with open(f"/proc/{proc.pid}/oom_score_adj", "w", encoding="ascii") as handle:
+            handle.write("500")
+    except OSError:
+        logging.getLogger(__name__).debug("Ignored exception", exc_info=True)
+
+
 def _kill_process_tree(proc) -> None:
     if proc.poll() is not None:
         return
@@ -210,6 +226,7 @@ def run_cancellable(request_id: str, cmd, *, timeout=None, **popen_kwargs):
         popen_kwargs["stderr"] = subprocess.PIPE
     _start_new_process_group(popen_kwargs)
     proc = subprocess.Popen(cmd, **popen_kwargs)  # nosec B603
+    prefer_as_oom_victim(proc)
     register_inflight_proc(request_id, proc)
     try:
         try:

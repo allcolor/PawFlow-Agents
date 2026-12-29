@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Grouped relays could die of files left in `/tmp`.** Each logical relay had
+  its own `/tmp` in memory, with no useful size limit: once such files filled
+  the container's memory, the kernel killed a relay worker and every relay of
+  the group went down. All `/tmp` of a group now share one in-memory filesystem
+  capped at half the container's memory. When it is full, the command that
+  writes gets "No space left on device" and the relays stay connected.
+- **A packaged relay could not restart after a cleanup of the temporary
+  directory.** Its seccomp profile was read from there at every container
+  start; once deleted, `docker run` failed with exit code 125 every minute
+  until someone restarted the relay. It now launches from a permanent copy.
+- **The kernel now kills a command before the relay worker** when a relay
+  container runs out of memory.
+- **The Relay Desktop log view grew without limit**, up to gigabytes after a
+  week. It keeps the latest 2000 entries, and `relay-desktop.log` keeps the
+  previous file as `relay-desktop.log.1` instead of erasing it when full.
+
 ## [1.0.0-beta.349] — 2026-12-22
 
 ### Fixed

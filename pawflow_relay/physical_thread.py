@@ -7,11 +7,13 @@ import os
 import secrets
 import socket
 import subprocess  # nosec B404
+import sys
 import threading
 from urllib.parse import quote
 
 from pawflow_relay._physical_runtime import SECCOMP_PROFILE
 from pawflow_relay._thread_base import _relay_runtime_root
+from pawflow_relay.manager import relay_home
 from pawflow_relay.physical_plan import plan_physical_relay
 from pawflow_relay.thread import RelayThread
 from pawflow_relay.utils import (
@@ -20,6 +22,25 @@ from pawflow_relay.utils import (
     to_host_path,
     translate_path,
 )
+
+# The packaged relay (PyInstaller one-file) unpacks its data under the user's
+# temporary directory. A cleanup of that directory while the relay runs deletes
+# the profile, and every later `docker run` fails with exit code 125 until the
+# app is restarted. Read it once at startup and launch from a permanent copy.
+_FROZEN_SECCOMP = SECCOMP_PROFILE.read_bytes() if getattr(sys, "frozen", False) else b""
+
+
+def _seccomp_profile_path() -> str:
+    """Return a profile path that outlives the temporary directory."""
+    if not _FROZEN_SECCOMP:
+        return str(SECCOMP_PROFILE)
+    target = relay_home() / "runtime" / "physical-seccomp.json"
+    if not target.is_file() or target.read_bytes() != _FROZEN_SECCOMP:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        pending = target.with_name(f"{target.name}.{os.getpid()}.tmp")
+        pending.write_bytes(_FROZEN_SECCOMP)
+        os.replace(pending, target)
+    return str(target)
 
 
 class PhysicalRelayThread(RelayThread):
@@ -195,7 +216,7 @@ class PhysicalRelayThread(RelayThread):
             "--interactive", "--workdir", "/", "--entrypoint", "/usr/bin/tini",
             "--volume", "/run/pawflow-rootfs", "--cap-add", "NET_ADMIN",
             "--device", "/dev/net/tun", "--security-opt", "apparmor=unconfined",
-            "--security-opt", "seccomp=" + translate_path(str(SECCOMP_PROFILE)),
+            "--security-opt", "seccomp=" + translate_path(_seccomp_profile_path()),
         ])
         exports = []
         for index, (export, member) in enumerate(zip(self.plan.exports, self.members)):

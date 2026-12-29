@@ -24,12 +24,42 @@ import threading
 from pathlib import Path
 
 ROOTFS = "/run/pawflow-rootfs"
+SHARED_TMP = ROOTFS + "/.shared-tmp"
 SCRIPT = "/opt/pawflow/pawflow_relay/_physical_runtime.py"
 SECCOMP_PROFILE = Path(__file__).with_name("physical-seccomp.json")
 
 
 def _run(*args):
     subprocess.run(list(args), check=True, timeout=30)  # nosec B603
+
+
+def container_memory_limit() -> int | None:
+    """Return the container's cgroup memory limit in bytes, None if unlimited."""
+    for name in ("memory.max", "memory/memory.limit_in_bytes"):
+        try:
+            value = (Path("/sys/fs/cgroup") / name).read_text(encoding="ascii").strip()
+        except OSError:
+            continue
+        # cgroup v1 spells "unlimited" as a page-aligned value close to 2**63.
+        return int(value) if value.isdigit() and int(value) < 2 ** 60 else None
+    return None
+
+
+def mount_shared_tmp() -> None:
+    """Mount the one bounded tmpfs that backs every logical relay's /tmp.
+
+    A tmpfs is charged to the container's memory, and its default size is half
+    of the *host* RAM: files left in /tmp could fill the whole cgroup limit, and
+    the OOM killer then took a relay worker, hence the container and every
+    logical relay in it (2026-12-28). Capped at half the container limit, a full
+    /tmp fails the command that writes to it with ENOSPC instead.
+    """
+    Path(SHARED_TMP).mkdir(parents=True, exist_ok=True)
+    options = "mode=755,nosuid"
+    limit = container_memory_limit()
+    if limit:
+        options += f",size={limit // 2}"
+    _run("mount", "-t", "tmpfs", "-o", options, "tmpfs", SHARED_TMP)
 
 
 def _bind(source, target, *, readonly=False, recursive=False):
@@ -75,7 +105,10 @@ def prepare_root(export: dict) -> Path:
         shutil.copytree("/home/pawflow", home, dirs_exist_ok=True, symlinks=True)
     _bind(source / "workspace", root / "workspace", readonly=export["mode"] == "ro")
     _bind(home, root / "home/pawflow")
-    for name, mode in (("tmp", "1777"), ("run", "755"), ("dev", "755")):
+    private_tmp = Path(tempfile.mkdtemp(prefix=digest + "-", dir=SHARED_TMP))
+    private_tmp.chmod(0o1777)
+    _bind(private_tmp, root / "tmp")
+    for name, mode in (("run", "755"), ("dev", "755")):
         target = root / name
         target.mkdir(exist_ok=True)
         _run("mount", "-t", "tmpfs", "-o", f"mode={mode},nosuid", "tmpfs", str(target))
@@ -85,7 +118,9 @@ def prepare_root(export: dict) -> Path:
         (root / "dev" / name).mkdir()
     _run("mount", "-t", "devpts", "-o", "newinstance,ptmxmode=0666,mode=0620",
          "devpts", str(root / "dev/pts"))
-    _run("mount", "-t", "tmpfs", "-o", "mode=1777,nosuid,nodev", "tmpfs", str(root / "dev/shm"))
+    # Same size as the --shm-size of a single relay container.
+    _run("mount", "-t", "tmpfs", "-o", "mode=1777,nosuid,nodev,size=512m", "tmpfs",
+         str(root / "dev/shm"))
     for name, target in (("ptmx", "pts/ptmx"), ("fd", "/proc/self/fd"),
                          ("stdin", "/proc/self/fd/0"), ("stdout", "/proc/self/fd/1"),
                          ("stderr", "/proc/self/fd/2")):
@@ -324,6 +359,7 @@ def main() -> int:
         config = json.load(sys.stdin)
     Path(ROOTFS).mkdir(parents=True, exist_ok=True)
     require_tun()
+    mount_shared_tmp()
     return supervise(config["exports"], stop)
 
 

@@ -298,3 +298,46 @@ def test_available_tun_device_is_closed_after_the_check(monkeypatch):
     monkeypatch.setattr(runtime.os, "close", closed.append)
     runtime.require_tun()
     assert closed == [42]
+
+
+@pytest.mark.parametrize("files,expected", [
+    ({"memory.max": "4294967296\n"}, 4294967296),
+    ({"memory.max": "max\n"}, None),
+    ({"memory/memory.limit_in_bytes": "2147483648\n"}, 2147483648),
+    ({"memory/memory.limit_in_bytes": "9223372036854771712\n"}, None),
+    ({}, None),
+])
+def test_container_memory_limit_reads_both_cgroup_versions(monkeypatch, files, expected):
+    def read_text(path, encoding):
+        name = path.as_posix().removeprefix("/sys/fs/cgroup/")
+        if name not in files:
+            raise FileNotFoundError(name)
+        return files[name]
+
+    monkeypatch.setattr(runtime.Path, "read_text", read_text)
+    assert runtime.container_memory_limit() == expected
+
+
+@pytest.mark.parametrize("limit,options", [
+    (4 * 1024 ** 3, "mode=755,nosuid,size=2147483648"),
+    (None, "mode=755,nosuid"),
+])
+def test_shared_tmp_never_takes_more_than_half_the_container_memory(
+        monkeypatch, tmp_path, limit, options):
+    calls = []
+    shared = str(tmp_path / "shared")
+    monkeypatch.setattr(runtime, "SHARED_TMP", shared)
+    monkeypatch.setattr(runtime, "container_memory_limit", lambda: limit)
+    monkeypatch.setattr(runtime, "_run", lambda *args: calls.append(args))
+    runtime.mount_shared_tmp()
+    assert calls == [("mount", "-t", "tmpfs", "-o", options, "tmpfs", shared)]
+
+
+def test_logical_tmp_is_a_private_directory_of_the_shared_tmpfs():
+    source = Path(runtime.__file__).read_text(encoding="utf-8")
+    prepare = source[source.index("def prepare_root"):source.index("def enter_root")]
+    assert "dir=SHARED_TMP" in prepare
+    assert '_bind(private_tmp, root / "tmp")' in prepare
+    # Every writable tmpfs a command can fill is bounded.
+    assert '("tmp", "1777")' not in prepare
+    assert "size=512m" in prepare
